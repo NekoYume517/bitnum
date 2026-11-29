@@ -17,7 +17,7 @@ $ moon check
 Finished. moon: ran 1 task, now up to date
 
 $ moon test
-Total tests: 237, passed: 237, failed: 0.
+Total tests: 241, passed: 241, failed: 0.
 
 $ moon build --target wasm
 Artifacts:
@@ -422,7 +422,7 @@ A2500001  finite      -1                          (negative one)
 78000000  infinity    Infinity                    (+infinity)
 F8000000  infinity    -Infinity                   (-infinity)
 7C000000  nan         NaN                         (quiet NaN)
-7C0003E7  nan         NaN767                      (quiet NaN, payload 999)
+7C0003E7  nan         NaN767                      (quiet NaN, payload 767)
 
 Emax=96  Emin=-95  Etiny=-101  Emax_top=90
 max exponent: 96 with a 7-digit coefficient, 90 for anything narrower (zero included)
@@ -443,7 +443,7 @@ A238000000000001  finite      -1                          (negative one)
 7800000000000000  infinity    Infinity                    (+infinity)
 F800000000000000  infinity    -Infinity                   (-infinity)
 7C00000000000000  nan         NaN                         (quiet NaN)
-7C000000000003E7  nan         NaN767                      (quiet NaN, payload 999)
+7C000000000003E7  nan         NaN767                      (quiet NaN, payload 767)
 
 Emax=384  Emin=-383  Etiny=-398  Emax_top=369
 max exponent: 384 with a 16-digit coefficient, 369 for anything narrower (zero included)
@@ -464,7 +464,7 @@ A2080000000000000000000000000001  finite      -1                          (negat
 78000000000000000000000000000000  infinity    Infinity                    (+infinity)
 F8000000000000000000000000000000  infinity    -Infinity                   (-infinity)
 7C000000000000000000000000000000  nan         NaN                         (quiet NaN)
-7C0000000000000000000000000003E7  nan         NaN767                      (quiet NaN, payload 999)
+7C0000000000000000000000000003E7  nan         NaN767                      (quiet NaN, payload 767)
 
 Emax=6144  Emin=-6143  Etiny=-6176  Emax_top=6111
 max exponent: 6144 with a 34-digit coefficient, 6111 for anything narrower (zero included)
@@ -621,10 +621,10 @@ bitnum: note: '1e999' is too large for binary64; rounded to infinity (inexact)
 
 ```
 $ moon test
-Total tests: 237, passed: 237, failed: 0.
+Total tests: 241, passed: 241, failed: 0.
 ```
 
-237 条测试的覆盖规模（不是"237 个断言"，是 237 条测试里有几条是穷举）：
+241 条测试的覆盖规模（不是"241 个断言"，是 241 条测试里有几条是穷举）：
 
 | 测试 | 规模 |
 |---|---|
