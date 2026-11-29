@@ -172,9 +172,9 @@ bfloat16 模式）：
 |---|---|---|
 | 非 NaN（65282 个） | 加宽后逐位相等 | 同左 |
 | quiet NaN（128 个） | 原样 | 原样 |
-| signaling NaN（126 个，payload 在 bit 16..21） | 原样，仍是 sNaN | 「置 quiet 位、其余位不动」，`0x7F81` → `0x7FC1` |
-| signaling NaN `0x7FBF`（payload 落在 binary32 看不见的位置） | 原样，仍是 sNaN | 变成 `0x7FFF0000`，即**无穷**模式 |
-| quiet NaN `0x7FFF`（同一个看不见的位置） | 原样 | 原样 |
+| signaling NaN（126 个，payload 在 bit 16..21） | 原样，仍是 sNaN | 「置 quiet 位、其余位不动」，加宽后的 `0x7F810000` → `0x7FC10000` |
+| signaling NaN `0x7FBF`（payload 落在 binary32 看不见的位置） | 原样，仍是 sNaN | 加宽后 `0x7FBF0000` → `0x7FFF0000`，仍是 **quiet NaN**（无穷是 `0x7F800000`，差的就是 fraction 那一位） |
+| quiet NaN `0x7FFF`（同一个看不见的位置） | 原样 | 原样（32 位写法 `0x7FFF0000`） |
 
 表中 `0x7F7F` **不是** NaN —— 它的指数域是 `0xFE`，那是 bfloat16 的**最大有限值**
 （`bitnum table bfloat16` 里 `max finite` 那一行，3.3895313892515355e+38）。
@@ -319,7 +319,7 @@ pub(all) struct FloatConversion {
 
 ```
 $ moon test
-Total tests: 235, passed: 235, failed: 0.
+Total tests: 237, passed: 237, failed: 0.
 ```
 
 ## 证据
