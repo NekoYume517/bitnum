@@ -25,10 +25,10 @@ test "bits: a malformed literal is a data error, not a silent +0" {
 /// Exit stays 0 because nothing was rejected — the standard has a defined answer
 /// for overflow, and `of_f64` produces it.
 test "bits: an out-of-range literal overflows to infinity, not to zero" {
-  inspect(cmd_bits("binary16", "1e999") catch { _ => -1 }, content="0")
-  inspect(cmd_bits("binary16", "-1e999") catch { _ => -1 }, content="0")
-  inspect(cmd_bits("bfloat16", "1e999") catch { _ => -1 }, content="0")
-  inspect(cmd_bits("bfloat16", "-1e999") catch { _ => -1 }, content="0")
+  inspect(cmd_bits("binary16", "1e999") catch { _ => 3 }, content="0")
+  inspect(cmd_bits("binary16", "-1e999") catch { _ => 3 }, content="0")
+  inspect(cmd_bits("bfloat16", "1e999") catch { _ => 3 }, content="0")
+  inspect(cmd_bits("bfloat16", "-1e999") catch { _ => 3 }, content="0")
 }
 
 ///|

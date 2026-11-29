@@ -89,7 +89,7 @@ test "bits: a binary64-representable underflow keeps the ordinary note" {
 /// Exit 0, as on the overflow side: nothing was rejected, the standard has a defined
 /// answer for an underflow, and the note is what makes the rounding visible.
 test "bits: the underflow keeps exit 0" {
-  inspect(cmd_bits("binary16", "1e-999") catch { _ => -1 }, content="0")
-  inspect(cmd_bits("binary16", "-1e-999") catch { _ => -1 }, content="0")
-  inspect(cmd_bits("bfloat16", "1e-999") catch { _ => -1 }, content="0")
+  inspect(cmd_bits("binary16", "1e-999") catch { _ => 3 }, content="0")
+  inspect(cmd_bits("binary16", "-1e-999") catch { _ => 3 }, content="0")
+  inspect(cmd_bits("bfloat16", "1e-999") catch { _ => 3 }, content="0")
 }

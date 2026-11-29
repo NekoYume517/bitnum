@@ -98,7 +98,7 @@ test "check: only Infinity absorbs a byte difference" {
 test "check: the Infinity family still exits 1" {
   inspect(cmd_check("decimal32", "79000000") catch { _ => -1 }, content="1")
   inspect(cmd_check("decimal32", "7B000000") catch { _ => -1 }, content="1")
-  inspect(cmd_check("decimal32", "78000000") catch { _ => -1 }, content="0")
+  inspect(cmd_check("decimal32", "78000000") catch { _ => 3 }, content="0")
   inspect(
     cmd_check("decimal64", "7880000000000000") catch {
       _ => -1

@@ -75,12 +75,12 @@ test "bits: bfloat16 keeps the ordinary rounding note below the binary32 ceiling
 /// an overflow (round-to-nearest goes to infinity), and the note is what makes it
 /// visible — the same contract `1e999` already had.
 test "bits: the binary32 overflow keeps exit 0 and only adds a note" {
-  inspect(cmd_bits("bfloat16", "1e39") catch { _ => -1 }, content="0")
-  inspect(cmd_bits("bfloat16", "-1e39") catch { _ => -1 }, content="0")
-  inspect(cmd_bits("bfloat16", "3.5e38") catch { _ => -1 }, content="0")
+  inspect(cmd_bits("bfloat16", "1e39") catch { _ => 3 }, content="0")
+  inspect(cmd_bits("bfloat16", "-1e39") catch { _ => 3 }, content="0")
+  inspect(cmd_bits("bfloat16", "3.5e38") catch { _ => 3 }, content="0")
   // The binary16 path already reported this class correctly; keeping the
   // assertion here documents that the two formats now agree.
-  inspect(cmd_bits("binary16", "1e39") catch { _ => -1 }, content="0")
+  inspect(cmd_bits("binary16", "1e39") catch { _ => 3 }, content="0")
 }
 
 ///|
@@ -130,7 +130,7 @@ test "bits: bfloat16 reports the binary32-range underflow on stderr" {
   }
   // Exit code stays 0: nothing was rejected (IEEE 754 has a defined answer for an
   // underflow), the note is what makes the rounding visible.
-  inspect(cmd_bits("bfloat16", "1e-46") catch { _ => -1 }, content="0")
+  inspect(cmd_bits("bfloat16", "1e-46") catch { _ => 3 }, content="0")
 }
 
 ///|
