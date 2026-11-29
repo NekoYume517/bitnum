@@ -131,7 +131,7 @@ pub fn printable_text(text : String) -> String {
         let code = c.to_int()
         if is_non_printing(code) {
           sb.write_string("\\u{")
-          write_hex4(sb, code)
+          write_escape(sb, code)
           sb.write_string("}")
         } else {
           sb.write_char(c)
@@ -187,9 +187,23 @@ fn is_non_printing(code : Int32) -> Bool {
 }
 
 ///|
-/// Four-digit uppercase hex, zero padded, for a code point below `U+10000`.
-fn write_hex4(sb : StringBuilder, code : Int32) -> Unit {
-  write_hex_padded(sb, code, 4)
+/// `\u{XXXX…}` with every hex digit the code point actually has: four below
+/// `U+10000`, five up to `U+FFFFF`, six above that.
+///
+/// The width is derived from the value rather than declared by the caller.
+/// `write_hex4` used to take it as a precondition — "for a code point below
+/// `U+10000`" — and its one caller in `printable_text` broke it for every format
+/// character above the BMP, so `U+E0041` was spelled `\u{0041}`: not a short
+/// spell of the right character but the name of a **different**, printable one
+/// (BN-27).
+fn write_escape(sb : StringBuilder, code : Int32) -> Unit {
+  if code > 0xFFFFF {
+    write_hex_padded(sb, code, 6)
+  } else if code > 0xFFFF {
+    write_hex_padded(sb, code, 5)
+  } else {
+    write_hex_padded(sb, code, 4)
+  }
 }
 
 ///|

@@ -85,3 +85,34 @@ test "rejection wording does not split an astral character" {
   inspect(printable_text(text), content=text)
   inspect(printable_text(text).length(), content="4")
 }
+
+///|
+/// BN-27: the escape of a scalar **above** the BMP spelled only its low four
+/// nibbles.
+///
+/// `write_hex4` was written for code units, which are always below `U+10000`, and
+/// then reused for code *points*: `U+E0041` (LANGUAGE TAG LATIN A) came out as
+/// `\u{0041}` — the letter `A`. That is not a truncated spell of the right
+/// character, it is the name of a different one, so the report pointed a reader at
+/// printable text while the byte they were looking for was an invisible format
+/// character. The tag block is where this set lives above the BMP, i.e. the only
+/// place in the set where the width matters, so both ends of it are checked.
+///
+/// The judgement is the spelled text, not its length: `\u{0020}` and `\u{E0020}`
+/// are both 8 and 9 characters wide, and only one of them names a tag character.
+test "rejection wording spells every digit of an astral code point" {
+  inspect(
+    printable_text((0xE0020).unsafe_to_char().to_string()),
+    content="\\u{E0020}",
+  )
+  inspect(
+    printable_text((0xE007F).unsafe_to_char().to_string()),
+    content="\\u{E007F}",
+  )
+  // The four-digit spelling of `U+E007F` is `U+007F` — DEL, a printable-looking
+  // name for a character that is not there. The escape must not produce it.
+  inspect(
+    printable_text((0xE007F).unsafe_to_char().to_string()).contains("\\u{007F}"),
+    content="false",
+  )
+}
