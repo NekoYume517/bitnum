@@ -181,20 +181,24 @@ pub fn truncate_round_differ(Float) -> Bool                     // 两者是否�
 ```
 
 **`*_pattern` 入口存在的理由是「sNaN 在 js 后端过不了值」**（2026-11-30 工具链 1.0 审计，BN-p）。
-js 上没有 f32，`Float` 先是一个 JS number，而 JS number 里的 NaN 只有一个安静形态：payload
-7 位、静位为 1。于是 `Float::reinterpret_from_uint(0x7F810000)` 在 js 上拿回来就是
-`0x7FC00000`。实测（`moonc v1.0.0-rc1`，全部 65536 个 bfloat16 模式）：
+js 上没有 f32，`Float` 先是一个 JS number。非 NaN 与 quiet NaN 过这条值路是精确的；
+**signaling NaN 不是**：读回来是 `want`（原样、仍为 sNaN）还是 `want | 0x00400000`（静位置 1、
+其余位不动），**取决于执行而不是位型**。实测（`moonc v1.0.0-rc1`，全部 65536 个 bfloat16 模式）：
 
-| 模式类 | wasm / wasm-gc | js |
-|---|---|---|
-| 非 NaN（65282 个） | 加宽后与模式逐位相等 | 同左 |
-| quiet NaN（128 个，含 Inf） | 原样 | 原样 |
-| signaling NaN，payload 在 bit 16..21（126 个） | 原样，仍是 sNaN | 变成 `0x7FC0 | (payload >> 1)`，即 `0x7F81` → `0x7FC1` |
-| signaling NaN，payload 在 binary32 的可见位上是 0（`0x7FBF`） | 原样，仍是 sNaN | 变成 `0x7FFF0000`，即**无穷**模式 |
-| quiet NaN `0x7FFF`（同一个不可见 payload 位置） | 原样 | 原样（`0x7FFF0000`） |
+| 模式类 | 数量 | wasm / wasm-gc | js |
+|---|---|---|---|
+| 非 NaN | 65408 | 加宽后与模式逐位相等 | 同左（精确） |
+| ±Infinity | 2 | 原样 | 原样 |
+| quiet NaN（静位已为 1） | 126 | 原样 | 原样（精确） |
+| signaling NaN（静位为 0） | 126 | 原样，仍是 sNaN | `want` 或 `want \| 0x00400000`，二者之一，**不保证是哪个** |
 
-同一处分裂在 `0.1.20261117` 上就有（当时 js 报的是「payload 整体右移到 bits 22..28 之外的
-一种形态」），1.0 没有引入它，只是把它暴露成 `bitnum` 唯一一个**各后端结果不可互换**的格式。
+js 那一列的「不保证」是量出来的，不是猜的：同一位型 `0x7F81`，单独扫一遍得到 `0x7FC10000`
+（十四遍都是 126/126 静默），跑整套测试时得到 `0x7FC10000` 而它的镜像 `0xFF81` 得到
+`0xFF810000`（未静默）。同一位、不同答案，所以 js 值路对 sNaN 只承诺三件事：仍是 NaN、
+符号位不变、7 位 payload 不变。**没有任何位型被移位、被丢 payload 或塌成裸的 `0x7FC00000`。**
+
+同一处分裂在 `0.1.20261117` 上就有，1.0 没有引入它，只是把它暴露成 `bitnum` 唯一一个
+**各后端结果不可互换**的格式。
 修法不是把 js 的 NaN 语义硬掰回来（掰不回来），而是把**结论**和**位**分开：
 
 * `to_f32_bits` / `bfloat16_to_f32_bits`：加宽结果作为位模式，全程整数，三后端逐位相等，
