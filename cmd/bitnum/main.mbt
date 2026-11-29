@@ -794,14 +794,16 @@ fn table_text(fmt : FormatName) -> String raise @lib.BitnumError {
         (@lib.Decimal::infinity(false), "+infinity"),
         (@lib.Decimal::infinity(true), "-infinity"),
         (@lib.Decimal::nan(false, @bigint.BigInt::from_int(0)), "quiet NaN"),
-        // The row that keeps this column honest: a NaN with a non-zero payload is the
-        // only kind whose text depends on the renderer's width argument. With the
-        // width-less `to_scientific_string()` this row printed `NaN` — the payload
-        // silently absent — which is exactly the invisible-path shape of BN-21-1.
-        (
-          @lib.Decimal::nan(false, @bigint.BigInt::from_int(999)),
-          "quiet NaN, payload 999",
-        ),
+        // BN-34: the note said `payload 999` while the coefficient was `999`, and
+        // those are two different payloads. A NaN's coefficient continuation holds
+        // *DPD digits* (IEEE 754-2008 §3.5.2), so the bits the encoder writes for a
+        // coefficient of 999 are the DPD code of the digits `999` — `0x0FF` — which
+        // the `value` column then correctly renders back as `NaN999`. The row used to
+        // print `0x3E7` (the integer 999 in hex) beside `NaN767` (what `0x3E7`
+        // decodes to) and a note naming 999: three statements for two payloads. The
+        // note now names the payload the `value` column shows, derived from that same
+        // column rather than authored beside it, so the halves cannot drift apart.
+        (@lib.Decimal::nan(false, @bigint.BigInt::from_int(999)), ""),
       ]
       lines.push(
         @lib.pad_right("hex", f.hex_width()) +
@@ -812,6 +814,17 @@ fn table_text(fmt : FormatName) -> String raise @lib.BitnumError {
       for row in rows {
         let (v, note) = row
         let bytes = f.encode_bytes(v)
+        // BN-34: the two halves of a NaN row must name the same payload. The
+        // `value` column is the rendering of the bits on the wire; a note that
+        // also claims a payload is derived from that same column, never authored
+        // by hand beside it. That is what let `0x3E7` sit next to `NaN767` and a
+        // note saying 999: three statements, two payloads.
+        let value_text = decimal_value_text(f, v)
+        let shown_note = if note == "" && v.is_nan() {
+          "quiet NaN, payload " + nan_digits_of(value_text)
+        } else {
+          note
+        }
         lines.push(
           hex_of_bytes(bytes) +
           "  " +
@@ -821,9 +834,9 @@ fn table_text(fmt : FormatName) -> String raise @lib.BitnumError {
           // width-less entry point prints a bare `NaN` by contract, so this column
           // used to drop the payload of every NaN row — invisible while the table had
           // only a zero-payload row (BN-21-2).
-          @lib.pad_right(decimal_value_text(f, v), 26) +
+          @lib.pad_right(value_text, 26) +
           "  (" +
-          note +
+          shown_note +
           ")",
         )
       }
@@ -842,6 +855,29 @@ fn table_text(fmt : FormatName) -> String raise @lib.BitnumError {
     }
   }
   join_lines(lines)
+}
+
+///|
+/// Join lines with `\n` and no trailing newline, so `println` adds exactly one —
+/// which is what keeps the printed bytes identical to the previous
+/// one-`println`-per-line version.
+
+///|
+/// The payload digits a `value` cell already shows, so a row's note can name the
+/// same payload instead of guessing at it.
+///
+/// BN-34: the note used to be a literal `payload 999` written beside a coefficient
+/// of `999`, while the column beside it showed `NaN767` for the same bits. The
+/// digits are the authority — they come from DPD-decoding the field on the wire —
+/// so everything else is read off them.
+fn nan_digits_of(value_text : String) -> String {
+  if value_text.has_prefix("sNaN") {
+    value_text[4:].to_owned()
+  } else if value_text.has_prefix("NaN") {
+    value_text[3:].to_owned()
+  } else {
+    ""
+  }
 }
 
 ///|
