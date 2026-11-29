@@ -87,6 +87,108 @@ test "rejection wording does not split an astral character" {
 }
 
 ///|
+/// BN-28: the escaped set was two thirds of the set the documents name.
+///
+/// `API.md` (§错误回显, §8) and `error.mbt` both promise that a character in
+/// general category `Cf` is spelled `\u{…}`. The code was a hand-written list of
+/// *some* `Cf` blocks, and two of the misses are the ones that matter: `U+2067`
+/// and `U+2068` are `RLI` and `FSI`, the middle two of the four bidi isolates,
+/// written as `code == 0x2066 || code == 0x2069` — a range spelled as if it were
+/// its endpoints. A raw `RLI` in a quoted argument reorders the rest of the line,
+/// which is the one thing this function exists to stop (`U+202E` was locked, its
+/// three siblings were not). `U+E0001` was the other shape of the same miss: the
+/// tag block starts at `U+E0001`, and the range started at `U+E0020`.
+///
+/// The judgement is the **set**, in both directions:
+///
+/// * every code point of every documented block must be escaped, so a block that
+///   silently loses a member fails here rather than in a terminal;
+/// * the code points one past each edge must *not* be escaped, so a range that
+///   grew to cover legal text fails too — over-escaping mangles a name in a
+///   report, which is how `U+E0100` below is justified.
+test "rejection wording escapes the whole documented format set, and only it" {
+  // Cf blocks of Unicode 15.1 (unchanged in 16.0), plus the BMP variation
+  // selectors, which the same paragraph names and `is_non_printing` covers.
+  let blocks : Array[(Int32, Int32)] = [
+    (0x00AD, 0x00AD), // SOFT HYPHEN
+    (0x0600, 0x0605), // ARABIC NUMBER SIGN … ARABIC NUMBER MARK ABOVE
+    (0x061C, 0x061C), // ARABIC LETTER MARK
+    (0x06DD, 0x06DD), // ARABIC END OF AYAH
+    (0x070F, 0x070F), // SYRIAC ABBREVIATION MARK
+    (0x0890, 0x0891), // ARABIC POUND MARK ABOVE, ARABIC PIASTRE MARK ABOVE
+    (0x08E2, 0x08E2), // ARABIC DISPUTED END OF AYAH
+    (0x180E, 0x180E), // MONGOLIAN VOWEL SEPARATOR
+    (0x200B, 0x200F), // ZWSP, ZWNJ, ZWJ, LRM, RLM
+    (0x202A, 0x202E), // LRE, RLE, PDF, LRO, RLO
+    (0x2060, 0x2064), // WORD JOINER … INVISIBLE PLUS
+    (0x2066, 0x2069), // LRI, RLI, FSI, PDI
+    (0xFE00, 0xFE0F), // VARIATION SELECTOR-1 … -16
+    (0xFEFF, 0xFEFF), // ZERO WIDTH NO-BREAK SPACE (BOM)
+    (0xFFF9, 0xFFFB), // INTERLINEAR ANNOTATION ANCHOR … TERMINATOR
+    (0x110BD, 0x110BD), // KAITHI NUMBER SIGN
+    (0x110CD, 0x110CD), // KAITHI NUMBER SIGN ABOVE
+    (0x13430, 0x1343F), // EGYPTIAN HIEROGLYPH FORMAT CONTROLS
+    (0x1BCA0, 0x1BCA3), // SHORTHAND FORMAT LETTER OVERLAP … CONTINUING OVERLAP
+    (0x1D173, 0x1D17A), // MUSICAL SYMBOL BEGIN BEAM … END TIE
+    (0xE0001, 0xE0001), // LANGUAGE TAG
+    (0xE0020, 0xE007F), // TAG SPACE … CANCEL TAG
+  ]
+  // `U+2029` is PARAGRAPH SEPARATOR: escaped for its own reason, so it is not a
+  // witness for "the edge of a Cf block stayed printable".
+  let escaped_for_another_reason : Array[Int32] = [0x2029]
+  let missed : Array[Int32] = []
+  let overreached : Array[Int32] = []
+  for block in blocks {
+    let (start, end) = block
+    for code in start..<=end {
+      if not(escapes_one(code)) {
+        missed.push(code)
+      }
+    }
+    for edge in [start - 1, end + 1] {
+      let skip = escaped_for_another_reason.contains(edge)
+      if not(skip) && escapes_one(edge) {
+        overreached.push(edge)
+      }
+    }
+  }
+  // A cell that names the first offender, so a failure says which block moved.
+  let first_missed = if missed.length() > 0 { missed[0] } else { -1 }
+  let first_overreached = if overreached.length() > 0 {
+    overreached[0]
+  } else {
+    -1
+  }
+  inspect(first_missed, content="-1")
+  inspect(first_overreached, content="-1")
+  inspect(missed.length(), content="0")
+  inspect(overreached.length(), content="0")
+  // The four isolates by name: the two that were missing are the reason this
+  // test exists, and naming them keeps the failure readable when it fires.
+  inspect(printable_text("\u{2066}"), content="\\u{2066}")
+  inspect(printable_text("\u{2067}"), content="\\u{2067}")
+  inspect(printable_text("\u{2068}"), content="\\u{2068}")
+  inspect(printable_text("\u{2069}"), content="\\u{2069}")
+  // A supplementary variation selector is **not** escaped, and that is a
+  // decision, not an oversight: it attaches to a visible base character
+  // (`葛` + `U+E0100` is the registered ideographic variation sequence for the
+  // JIS form of that name), so escaping it would turn a legal CJK name into a
+  // row of escapes while hiding nothing that can move the cursor.
+  let ivs = "葛\u{E0100}"
+  inspect(printable_text(ivs), content=ivs)
+}
+
+///|
+/// Whether `printable_text` spells one code point as an escape instead of quoting
+/// it. The predicate is the *shape* ("this unit was replaced"), not the escape's
+/// text, so it cannot be satisfied by a merely wrong spelling — `BN-27` owns the
+/// spelling, this owns membership.
+fn escapes_one(code : Int32) -> Bool {
+  let text = code.unsafe_to_char().to_string()
+  printable_text(text) != text
+}
+
+///|
 /// BN-27: the escape of a scalar **above** the BMP spelled only its low four
 /// nibbles.
 ///

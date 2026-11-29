@@ -111,9 +111,11 @@ pub(all) suberror BitnumError {
 ///   field keeps the caller's text verbatim, so a reader that wants to locate the
 ///   offending unit had nothing to locate.
 /// * A character in general category `Cc`, `Cf`, `Zl` or `Zp`, plus `U+FFFD`
-///   itself, also becomes `\u{XXXX}`. Everything else is quoted unchanged:
-///   printable non-ASCII is a character, and calling an emoji (or a CJK
-///   extension ideograph) broken would be a lie.
+///   itself, also becomes `\u{…}`, with as many hex digits as the code point has
+///   (four below `U+10000`, more above it — a four-digit spell of `U+E0041` would
+///   name `U+0041`, which is the letter `A`). Everything else is quoted
+///   unchanged: printable non-ASCII is a character, and calling an emoji (or a
+///   CJK extension ideograph) broken would be a lie.
 ///
 /// `U+0020` is deliberately kept: it cannot move the cursor, and a CSV- or
 /// shell-flavoured message that printed `\u{0020}` would be harder to read than
@@ -159,31 +161,60 @@ pub fn printable_text(text : String) -> String {
 /// this module used to write for "no character", so a caller's real U+FFFD would
 /// otherwise be indistinguishable from that report.
 fn is_non_printing(code : Int32) -> Bool {
-  if code < 0x20 {
-    true
-  } else if code >= 0x7F && code <= 0x9F {
-    true
+  if code < 0x20 || (code >= 0x7F && code <= 0x9F) {
+    true // Cc
   } else if code == 0x2028 || code == 0x2029 {
-    true
+    true // Zl, Zp
   } else if code == 0xFFFD {
-    true
-  } else if code >= 0x200B && code <= 0x200F {
-    true
-  } else if code == 0x061C {
-    true
-  } else if code >= 0x202A && code <= 0x202E {
-    true
-  } else if code >= 0x2060 && code <= 0x2064 {
-    true
-  } else if code == 0x2066 || code == 0x2069 {
-    true
-  } else if code >= 0xFE00 && code <= 0xFE0F {
-    true
-  } else if code == 0xFEFF {
-    true
+    true // the placeholder this module no longer writes
   } else {
-    code >= 0xE0000 && code <= 0xE007F
+    is_format_char(code)
   }
+}
+
+///|
+/// `Cf` — Unicode 15.1, unchanged in 16.0 — plus the BMP variation selectors,
+/// both of which the two paragraphs above name.
+///
+/// Every block is written as its two edges. That is the whole lesson of BN-28:
+/// the isolate block was spelled `code == 0x2066 || code == 0x2069`, i.e. as its
+/// endpoints instead of as the range between them, so `RLI` and `FSI` — the two
+/// members that reorder text — went out verbatim while the documents promised
+/// `Cf`. `printable_text_test.mbt` now walks every code point between each pair
+/// of edges, and one past each end.
+///
+/// The supplementary variation selectors (`U+E0100..U+E01EF`) are deliberately
+/// **not** here: they attach to a visible base character and belong to the text
+/// (`葛` + `U+E0100` is a registered ideographic variation sequence), so spelling
+/// them would mangle a legal name without hiding anything that can move the
+/// cursor.
+fn is_format_char(code : Int32) -> Bool {
+  // The bidi controls and joiners: the ones that can reorder a line of output.
+  (code >= 0x200B && code <= 0x200F) ||
+  (code >= 0x202A && code <= 0x202E) ||
+  (code >= 0x2060 && code <= 0x2064) ||
+  (code >= 0x2066 && code <= 0x2069) ||
+  code == 0x061C ||
+  // The rest of `Cf`: invisible units, spelled rather than quoted because a
+  // reader of a rejection has no other way to see that one was there.
+  code == 0x00AD ||
+  (code >= 0x0600 && code <= 0x0605) ||
+  code == 0x06DD ||
+  code == 0x070F ||
+  (code >= 0x0890 && code <= 0x0891) ||
+  code == 0x08E2 ||
+  code == 0x180E ||
+  code == 0xFEFF ||
+  (code >= 0xFFF9 && code <= 0xFFFB) ||
+  code == 0x110BD ||
+  code == 0x110CD ||
+  (code >= 0x13430 && code <= 0x1343F) ||
+  (code >= 0x1BCA0 && code <= 0x1BCA3) ||
+  (code >= 0x1D173 && code <= 0x1D17A) ||
+  code == 0xE0001 ||
+  (code >= 0xE0020 && code <= 0xE007F) ||
+  // BMP variation selectors, named by the paragraphs above alongside `Cf`.
+  (code >= 0xFE00 && code <= 0xFE0F)
 }
 
 ///|
