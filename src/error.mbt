@@ -189,32 +189,44 @@ fn is_non_printing(code : Int32) -> Bool {
 /// them would mangle a legal name without hiding anything that can move the
 /// cursor.
 fn is_format_char(code : Int32) -> Bool {
-  // The bidi controls and joiners: the ones that can reorder a line of output.
-  (code >= 0x200B && code <= 0x200F) ||
-  (code >= 0x202A && code <= 0x202E) ||
-  (code >= 0x2060 && code <= 0x2064) ||
-  (code >= 0x2066 && code <= 0x2069) ||
-  code == 0x061C ||
+  // Every block below is written as its two **edges**, and the edges are the
+  // ones the UCD `Cf` listing gives — not a pair of representative members. That
+  // is the whole lesson of BN-28 and BN-32: BN-28 spelled the isolate block as
+  // `0x2066 || 0x2069` (two endpoints, so `RLI`/`FSI` between them leaked), and
+  // BN-32 then closed the run at `0x2069` and skipped the *next* block,
+  // `U+206A..U+206F` (the deprecated shaping controls), because a block list
+  // that stops where the code stops cannot notice a block at all. The `Cf` set
+  // is now mirrored one block per line, and `printable_text_cf_table_test.mbt`
+  // walks every point of it, so a block can only go missing here if it is
+  // missing from the data too.
+  //
+  // The bidi controls and joiners first: the ones that can reorder a line of output.
+  (code >= 0x200B && code <= 0x200F) || // ZWSP, ZWNJ, ZWJ, LRM, RLM
+  (code >= 0x202A && code <= 0x202E) || // LRE, RLE, PDF, LRO, RLO
+  (code >= 0x2060 && code <= 0x2064) || // WORD JOINER … INVISIBLE PLUS
+  (code >= 0x2066 && code <= 0x2069) || // LRI, RLI, FSI, PDI
+  (code >= 0x206A && code <= 0x206F) || // INHIBIT SYMMETRIC SWAPPING … NOMINAL DIGIT SHAPES (BN-32)
+  code == 0x061C || // ARABIC LETTER MARK
   // The rest of `Cf`: invisible units, spelled rather than quoted because a
   // reader of a rejection has no other way to see that one was there.
-  code == 0x00AD ||
-  (code >= 0x0600 && code <= 0x0605) ||
-  code == 0x06DD ||
-  code == 0x070F ||
-  (code >= 0x0890 && code <= 0x0891) ||
-  code == 0x08E2 ||
-  code == 0x180E ||
-  code == 0xFEFF ||
-  (code >= 0xFFF9 && code <= 0xFFFB) ||
-  code == 0x110BD ||
-  code == 0x110CD ||
-  (code >= 0x13430 && code <= 0x1343F) ||
-  (code >= 0x1BCA0 && code <= 0x1BCA3) ||
-  (code >= 0x1D173 && code <= 0x1D17A) ||
-  code == 0xE0001 ||
-  (code >= 0xE0020 && code <= 0xE007F) ||
+  code == 0x00AD || // SOFT HYPHEN
+  (code >= 0x0600 && code <= 0x0605) || // ARABIC NUMBER SIGN … ARABIC NUMBER MARK ABOVE
+  code == 0x06DD || // ARABIC END OF AYAH
+  code == 0x070F || // SYRIAC ABBREVIATION MARK
+  (code >= 0x0890 && code <= 0x0891) || // ARABIC POUND MARK ABOVE, ARABIC PIASTRE MARK ABOVE
+  code == 0x08E2 || // ARABIC DISPUTED END OF AYAH
+  code == 0x180E || // MONGOLIAN VOWEL SEPARATOR
+  code == 0xFEFF || // ZERO WIDTH NO-BREAK SPACE (BOM)
+  (code >= 0xFFF9 && code <= 0xFFFB) || // INTERLINEAR ANNOTATION ANCHOR … TERMINATOR
+  code == 0x110BD || // KAITHI NUMBER SIGN
+  code == 0x110CD || // KAITHI NUMBER SIGN ABOVE
+  (code >= 0x13430 && code <= 0x1343F) || // EGYPTIAN HIEROGLYPH FORMAT CONTROLS
+  (code >= 0x1BCA0 && code <= 0x1BCA3) || // SHORTHAND FORMAT LETTER OVERLAP … CONTINUING OVERLAP
+  (code >= 0x1D173 && code <= 0x1D17A) || // MUSICAL SYMBOL BEGIN BEAM … END TIE
+  code == 0xE0001 || // LANGUAGE TAG
+  (code >= 0xE0020 && code <= 0xE007F) || // TAG SPACE … CANCEL TAG
   // BMP variation selectors, named by the paragraphs above alongside `Cf`.
-  (code >= 0xFE00 && code <= 0xFE0F)
+  (code >= 0xFE00 && code <= 0xFE0F) // VARIATION SELECTOR-1 … -16
 }
 
 ///|

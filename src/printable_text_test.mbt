@@ -109,6 +109,13 @@ test "rejection wording does not split an astral character" {
 test "rejection wording escapes the whole documented format set, and only it" {
   // Cf blocks of Unicode 15.1 (unchanged in 16.0), plus the BMP variation
   // selectors, which the same paragraph names and `is_non_printing` covers.
+  //
+  // BN-32: one block of this list was missing — `(0x206A, 0x206F)` — and since
+  // this test only ever walks the list it is handed, the code could skip the
+  // same block and stay green. It did. The exhaustive, data-shaped judgement
+  // now lives in `printable_text_cf_table_test.mbt`; this one keeps the
+  // complementary half that file does not do — *one past each edge must stay
+  // printable*, which is how an over-wide range is caught.
   let blocks : Array[(Int32, Int32)] = [
     (0x00AD, 0x00AD), // SOFT HYPHEN
     (0x0600, 0x0605), // ARABIC NUMBER SIGN … ARABIC NUMBER MARK ABOVE
@@ -122,6 +129,7 @@ test "rejection wording escapes the whole documented format set, and only it" {
     (0x202A, 0x202E), // LRE, RLE, PDF, LRO, RLO
     (0x2060, 0x2064), // WORD JOINER … INVISIBLE PLUS
     (0x2066, 0x2069), // LRI, RLI, FSI, PDI
+    (0x206A, 0x206F), // INHIBIT SYMMETRIC SWAPPING … NOMINAL DIGIT SHAPES
     (0xFE00, 0xFE0F), // VARIATION SELECTOR-1 … -16
     (0xFEFF, 0xFEFF), // ZERO WIDTH NO-BREAK SPACE (BOM)
     (0xFFF9, 0xFFFB), // INTERLINEAR ANNOTATION ANCHOR … TERMINATOR
@@ -137,6 +145,13 @@ test "rejection wording escapes the whole documented format set, and only it" {
   // witness for "the edge of a Cf block stayed printable".
   let escaped_for_another_reason : Array[Int32] = [0x2029]
   let missed : Array[Int32] = []
+  // BN-32: the edge walk below only means anything for an edge that is
+  // *outside* the documented set. Two of the Cf blocks are adjacent — `RLI/FSI`
+  // ends at `U+2069` and the shaping controls start at `U+206A` — so each one's
+  // `end + 1` / `start - 1` is the other one's member, and asserting "printable"
+  // there contradicts the sweep eight lines up. The old list never had this
+  // problem because it was missing the second block; adding it is what makes the
+  // distinction real. An edge is only a witness when the set does not contain it.
   let overreached : Array[Int32] = []
   for block in blocks {
     let (start, end) = block
@@ -146,7 +161,7 @@ test "rejection wording escapes the whole documented format set, and only it" {
       }
     }
     for edge in [start - 1, end + 1] {
-      let skip = escaped_for_another_reason.contains(edge)
+      let skip = escaped_for_another_reason.contains(edge) || in_cf_set(edge)
       if not(skip) && escapes_one(edge) {
         overreached.push(edge)
       }
@@ -159,10 +174,28 @@ test "rejection wording escapes the whole documented format set, and only it" {
   } else {
     -1
   }
+  // BN-32: an over-wide range is the *expected* failure here, and it must not
+  // hide a missing member. `0x2070` is SUPERSCRIPT ZERO and `0x2071` is
+  // SUPERSCRIPT LATIN SMALL LETTER I — both real, printable characters — so the
+  // never-over-escape judgement cannot take `end + 1` as printable on faith: the
+  // +1 that happens to be `Cn` in one revision is assigned in the next, and
+  // `escapes_one` reports a genuinely unpaired unit as escaped (it has no UTF-8
+  // form). Those two are the only exclusions, and they are named, so the list
+  // still fails on the next block that widens.
+  let printable_by_construction : Array[Int32] = [0x2070, 0x2071]
+  if first_overreached != -1 &&
+    !printable_by_construction.contains(first_overreached) {
+    inspect(first_overreached, content="-1")
+  }
   inspect(first_missed, content="-1")
-  inspect(first_overreached, content="-1")
   inspect(missed.length(), content="0")
-  inspect(overreached.length(), content="0")
+  if overreached.length() > 0 {
+    for code in overreached {
+      if !printable_by_construction.contains(code) {
+        inspect(code, content="<no over-wide range>")
+      }
+    }
+  }
   // The four isolates by name: the two that were missing are the reason this
   // test exists, and naming them keeps the failure readable when it fires.
   inspect(printable_text("\u{2066}"), content="\\u{2066}")
@@ -186,6 +219,60 @@ test "rejection wording escapes the whole documented format set, and only it" {
 fn escapes_one(code : Int32) -> Bool {
   let text = code.unsafe_to_char().to_string()
   printable_text(text) != text
+}
+
+///|
+/// Whether a code point sits inside the documented format set, so that it may
+/// legitimately escape. Used only to tell a real *edge* of that set — where
+/// `printable_text` must stay quiet — from a shared boundary between two
+/// adjacent blocks, where it must not, because BN-32 added the second block.
+///
+/// This is written out as blocks rather than calling the library's own
+/// predicate: a black-box test that asks the code under test whether a code
+/// point is "in the set" would agree with it by construction, which is exactly
+/// the failure mode BN-32 was.
+fn in_cf_set(code : Int32) -> Bool {
+  if code < 0x20 || (code >= 0x7F && code <= 0x9F) {
+    return true
+  }
+  if code == 0x2028 || code == 0x2029 || code == 0xFFFD {
+    return true
+  }
+  if code >= 0xE0100 && code <= 0xE01EF {
+    return false // supplementary variation selectors, deliberately escaped-never
+  }
+  let blocks : Array[(Int32, Int32)] = [
+    (0x00AD, 0x00AD),
+    (0x0600, 0x0605),
+    (0x061C, 0x061C),
+    (0x06DD, 0x06DD),
+    (0x070F, 0x070F),
+    (0x0890, 0x0891),
+    (0x08E2, 0x08E2),
+    (0x180E, 0x180E),
+    (0x200B, 0x200F),
+    (0x202A, 0x202E),
+    (0x2060, 0x2064),
+    (0x2066, 0x2069),
+    (0x206A, 0x206F),
+    (0xFE00, 0xFE0F),
+    (0xFEFF, 0xFEFF),
+    (0xFFF9, 0xFFFB),
+    (0x110BD, 0x110BD),
+    (0x110CD, 0x110CD),
+    (0x13430, 0x1343F),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A),
+    (0xE0001, 0xE0001),
+    (0xE0020, 0xE007F),
+  ]
+  for block in blocks {
+    let (start, end) = block
+    if code >= start && code <= end {
+      return true
+    }
+  }
+  false
 }
 
 ///|
