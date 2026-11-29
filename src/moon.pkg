@@ -1,6 +1,6 @@
 import {
   "moonbitlang/x/fs",
-}
+} for "test"
 
 pkgtype(kind: "library")
 
