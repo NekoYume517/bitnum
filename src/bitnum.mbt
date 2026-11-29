@@ -13,4 +13,8 @@
 /// combination field. Those patterns preserve the decoded value, not its bytes.
 
 ///|
-pub let version : String = "0.1.0"
+/// The package version, kept equal to `moon.mod`'s by `version_lock_test.mbt` —
+/// it is a literal here because the compiler cannot read the manifest, so the
+/// test is what stops the two from drifting (BN-29: it said `0.1.0` through the
+/// 0.1.1 release).
+pub let version : String = "0.1.1"
