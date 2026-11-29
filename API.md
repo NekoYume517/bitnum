@@ -311,13 +311,25 @@ IEEE 754-2008 §3.5.2 把 payload 放在那个定宽续域里，§5.12.1 要求�
 是真实的量，但**不是渲染宽度**：渲染器把它的宽度按 10 位一组切成 DPD 三元组，而
 `exp_cont - 1` 那些位落在字段上方，不属于任何一组。
 
-CLI 的 `check` 曾传这个量，于是同一模式两个出口给出不同后缀：
+CLI 的 `check` 曾把这个量当宽度传给同一个渲染器。**但 `check` 的一次运行看不到这个
+差别** —— NaN 走 `round-trip ok` 分支，那一段只有三行，`value` 行只出现在
+non-canonical 与 infinity 两个分支（见 DEMO §4），而那两处的 datum 不可能是 NaN：
+
+```
+$ bitnum check decimal32 7DFFFFFF
+in    7DFFFFFF
+out   7DFFFFFF
+result: round-trip ok
+```
+
+所以这条规则的见证是**函数级**的 `four_paths_agree_wbtest.mbt`（它直接比对四个出口的
+渲染函数，`decimal_value_text` 与库里同一渲染器对该模式分别给 `NaN891999999` 与
+`NaN999999`），CLI 侧可见的那一半是 `value`：
 
 ```
 $ bitnum value decimal32 7DFFFFFF
+sign=0  payload=33554431
 kind=nan  value=NaN999999
-$ bitnum check decimal32 7DFFFFFF
-value NaN891999999        # 多了三位，来自字段上方的 5 位
 ```
 
 判据是 `dsEncode.decTest` 的 `decs518 apply #7fffffff -> sNaN999999`：该模式 25 位

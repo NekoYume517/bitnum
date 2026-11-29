@@ -17,7 +17,7 @@ $ moon check
 Finished. moon: ran 1 task, now up to date
 
 $ moon test
-Total tests: 233, passed: 233, failed: 0.
+Total tests: 235, passed: 235, failed: 0.
 
 $ moon build --target wasm
 Artifacts:
@@ -621,10 +621,10 @@ bitnum: note: '1e999' is too large for binary64; rounded to infinity (inexact)
 
 ```
 $ moon test
-Total tests: 233, passed: 233, failed: 0.
+Total tests: 235, passed: 235, failed: 0.
 ```
 
-233 条测试的覆盖规模（不是"233 个断言"，是 233 条测试里有几条是穷举）：
+235 条测试的覆盖规模（不是"235 个断言"，是 235 条测试里有几条是穷举）：
 
 | 测试 | 规模 |
 |---|---|
@@ -649,6 +649,7 @@ Total tests: 233, passed: 233, failed: 0.
 | `table` 报告 | **5** 个格式的报告逐字节对齐 DEMO / README 引用的围栏块 |
 | `docs/DEMO.md` 的全部 `bitnum` 块 | **53** 条命令逐行回放，含退出码与 stdout/stderr 分配（48 条 `value`/`bits`/`check` 由 `cmd/bitnum/demo_replay_wbtest.mbt` 回放，5 条 `table` 由 `cmd/bitnum/table_wbtest.mbt`） |
 | 拒绝语的行形态 | CRLF / C0 / C1 / 格式字符 / 孤立代理项共 9 个码元在 `printable_text` 下的转义，**`Cf` 全域 180 个码点逐点 + 22 个块各自两侧的边界**（正反两向，`src/printable_text_test.mbt`），astral 转义写满自己那几位十六进制，加 3 条端到端 `describe` 断行 |
+| `API.md` 里引用的运行 | 三条 `$ bitnum` 命令逐行回放（`cmd/bitnum/api_replay_wbtest.mbt`）：引用的输出必须等于工具输出（行尾 `#` 注记除外），另锁 `check` 每个分支的行集合 —— `round-trip ok` 三行且无 `value` 行，non-canonical / infinity 四行且 `value` 在第三行 |
 | 渲染口径矩阵 | **5** 格式 × 6 个 datum 的 `value` token（`0` / `-0` / `±Infinity` / `NaN` / `-NaN`） |
 | 最大有限值之上的中点 | 2 格式 × 5 模式 × 双符号（B4 补的那一格） |
 | 舍入模式 | 5 种 × 向量表 |
