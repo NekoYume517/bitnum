@@ -106,8 +106,13 @@ test "bfloat16: signaling NaNs come back in place or quieted in place, never shi
     // passes in a row, while inside the full suite `0x7F81` came back quieted
     // and its mirror `0xFF81` did not. An earlier version of this file asserted
     // `in_place == 126` and passed only because it ran alone. The invariant
-    // below is what the backend does promise; the two counts are recorded so
-    // a reader can see which way this run went, and are not asserted.
+    // below is what the backend does promise. Which side each pattern landed on
+    // is **printed**, not asserted — a reader bisecting a failure needs to know
+    // whether this run quieted 0, 126 or something in between, and no assertion
+    // can pin that number.
+    println(
+      "bf16 sNaN on js: quieted_in_place=\{in_place}, kept_signaling=\{kept_signaling}",
+    )
     if in_place + kept_signaling != 126 {
       fail(
         "expected every signaling pattern to come back as want or want|quiet, measured a third shape",

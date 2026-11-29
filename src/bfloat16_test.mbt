@@ -85,13 +85,11 @@ test "bfloat16: to_f32 equals the pattern in the high 16 bits" {
         sNaN_shape_bad = sNaN_shape_bad + 1
       }
       // wasm / wasm-gc keep the pattern exactly, so there the quiet bit is not
-      // free: `u` must be `want`. On js it is not promised, so that bit is
-      // masked out (0xFFBFFFFF = every bit except bit 22).
-      if j {
-        if (u & 0xFFBFFFFFU) != (want & 0xFFBFFFFFU) {
-          value_bad = value_bad + 1
-        }
-      } else if u != want {
+      // free: `u` must be `want`. On js there is nothing left to assert here —
+      // "equal after masking out bit 22" is *implied* by the shape check above
+      // (`u == want` or `u == want | bit22`), so it could never fail; that
+      // branch was deleted rather than left looking like a second judgement.
+      if !j && u != want {
         value_bad = value_bad + 1
       }
     } else if u != want {
@@ -101,8 +99,10 @@ test "bfloat16: to_f32 equals the pattern in the high 16 bits" {
     }
   }
   inspect(pattern_bad, content="0")
-  // 0 on every backend: the pattern route and the value route agree on every
-  // non-sNaN, and on sNaNs agree up to the quiet bit.
+  // 0 on wasm / wasm-gc, where both routes are required to agree bit for bit.
+  // On js this counter does not participate: what js promises about a signaling
+  // NaN is the shape checked by `sNaN_shape_bad` (want, or want with the quiet
+  // bit), not a fixed pattern.
   inspect(value_bad, content="0")
   inspect(sNaN_shape_bad, content="0")
   inspect(low_dirty, content="0")
