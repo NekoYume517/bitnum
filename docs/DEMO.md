@@ -3,11 +3,11 @@
 > 本文件里的每一条输出都是**实际跑出来的**，命令在代码块第一行，输出紧随其后。
 > 没有任何一行是手写的。要复核任意一条，复制 `$` 开头的命令在仓库根目录执行即可。
 >
-> 环境：
+> 环境（MoonBit 1.0）：
 > ```
-> $env:MOON_HOME="D:\code\moonbit\audit\toolchain\x"; $env:Path="D:\code\moonbit\audit\toolchain\x\bin;"+$env:Path
-> moon 0.1.20261102 (ea07287 2026-11-02)
-> moonc v0.10.19+bee578715 (2026-11-02)
+> $env:MOON_HOME="D:\code\moonbit\audit\toolchain\1.0.0-rc1"; $env:Path="$env:MOON_HOME\bin;"+$env:Path
+> moon 0.1.20261126 (ccd306a 2026-11-26)
+> moonc v1.0.0-rc1+3c0520448 (2026-11-26)
 > ```
 
 ## 0. 门禁
@@ -17,7 +17,7 @@ $ moon check
 Finished. moon: ran 1 task, now up to date
 
 $ moon test
-Total tests: 229, passed: 229, failed: 0.
+Total tests: 230, passed: 230, failed: 0.
 
 $ moon build --target wasm
 Artifacts:
@@ -621,10 +621,10 @@ bitnum: note: '1e999' is too large for binary64; rounded to infinity (inexact)
 
 ```
 $ moon test
-Total tests: 229, passed: 229, failed: 0.
+Total tests: 230, passed: 230, failed: 0.
 ```
 
-229 条测试的覆盖规模（不是"229 个断言"，是 229 条测试里有几条是穷举）：
+230 条测试的覆盖规模（不是"230 个断言"，是 230 条测试里有几条是穷举）：
 
 | 测试 | 规模 |
 |---|---|

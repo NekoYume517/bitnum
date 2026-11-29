@@ -265,16 +265,19 @@ pub fn bfloat16_to_f32_bits(bits : UInt16) -> UInt32 {
 /// `Float::reinterpret_from_uint(p).reinterpret_as_uint()` is the only spelling of
 /// "build this pattern, read it back" this toolchain offers, and it is not a bit copy
 /// on every backend: the js target keeps no f32, the value goes through a JS number,
-/// and a NaN in a JS number is always quiet with its payload squeezed into 7 bits.
-/// So the round trip *normalises* a NaN — measured, `0x7F810000` comes back
-/// `0x7FC00000` — and leaves every non-NaN pattern alone.
+/// and a signaling NaN does not come back as a promised pattern there. Measured on
+/// `moonc v1.0.0-rc1`, js, all 65536 bfloat16 patterns: every non-NaN and every
+/// quiet NaN is exact, and every signaling NaN comes back as `want` or as
+/// `want | 0x00400000` — sign, exponent and payload kept, quiet bit either way.
+/// Which of the two is **not** a property of the pattern: a standalone sweep
+/// quieted all 126, the full suite quieted `0x7F81` and not its mirror `0xFF81`.
+/// Nothing is shifted, no payload is dropped.
 ///
-/// It does not collapse the two directions, though: a signaling NaN makes the round
-/// trip quiet the pattern, but *any* quiet NaN is already its own round trip, so the
-/// round trip is the identity on all three backends for patterns without a quiet
-/// bit. Everything the library converts — widening results, powers of two — is in
-/// that class on wasm, so the round trip is exactly `reinterpret_as_uint` there;
-/// on js it is the normalisation the backend performs anyway.
+/// So the round trip is the identity on all three backends for every pattern whose
+/// quiet bit is already set, and on wasm / wasm-gc (where the reinterpret is a
+/// load) for every pattern at all. On js it is, for a signaling NaN, whichever of
+/// the two the engine produces. `src/bfloat16_backend_lock_test.mbt` pins the
+/// invariant.
 pub fn f32_pattern(f : Float) -> UInt32 {
   Float::reinterpret_from_uint(Float::reinterpret_as_uint(f)).reinterpret_as_uint()
 }

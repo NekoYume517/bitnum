@@ -20,28 +20,29 @@
 //    leaves the suite green (measured: 224/224), so the test cannot tell the two
 //    backends apart.
 //
-// 2. The js expectation's *bit pattern* was wrong for three classes of pattern.
-//    The test's `signaling && j` branch expects
+// 2. The js expectation's *bit pattern* was wrong. The test's `signaling && j`
+//    branch expected
 //        ((want & 0x007FFFFF) >> 1) | 0x7FC00000
-//    which is a *shift* of the whole binary32 mantissa field. Measured on js,
-//    pattern for pattern, the transformation is not a shift: the quiet bit is set
-//    and every other bit stays put —
+//    which is a *shift* of the whole binary32 mantissa field. The backend never
+//    moves a payload bit. What it does with the quiet bit depends on execution:
 //        0x7F81 -> 0x7FC10000   0x7F82 -> 0x7FC20000   0x7F83 -> 0x7FC30000
-//        0xFF81 -> 0xFFC10000   0x7F01 -> 0x7F410000
-//        0x7F7F -> 0x7F7F0000   0x7FFF -> 0x7FFF0000   (payload bits already zero)
-//    i.e. `want | 0x00400000`. The shift formula turns `0x7F7F` into `0x7FFF8000`,
-//    which would be an *infinity* pattern with the quiet bit set — not what the
-//    backend produces. On the 126 signaling patterns the two formulas disagree on
-//    three, which is why the existing test's own count (125 for the shift formula)
-//    never matched the 126 it asserted: the assertion compares `value_bad` against
-//    a constant, so the disagreement was invisible.
+//        0xFF81 -> 0xFFC10000   (standalone sweep, all 126 quieted)
+//        0x7F81 -> 0x7FC10000   0xFF81 -> 0xFF810000   (inside the full suite)
+//    i.e. `want` or `want | 0x00400000`, chosen by how the engine compiled the
+//    call site, not by the pattern. The shift formula turns `0x7F7F` into
+//    `0x7FFF8000`, an *infinity* pattern with the quiet bit set — not what the
+//    backend produces. On the 126 signaling patterns it never matches, which is
+//    why the existing test's own count never matched the 126 it asserted: the
+//    assertion compared `value_bad` against a constant, so the disagreement was
+//    invisible. The first version of this file then asserted `in_place == 126`
+//    on js and passed only because it ran alone (see the test below).
 //
 // This file locks the fact directly and on both sides:
 //
 //   * the `j` probe must agree with what the widening itself does, so a probe that
 //     has stopped measuring anything fails;
-//   * the quieted count must be the number the loop measures under the *correct*
-//     rule, so a forced `j` contradicts a number the loop computed.
+//   * every signaling pattern must come back as `want` or `want | quiet bit`, so a
+//     third shape — dropped payload, wrong sign, a shift — fails wherever it runs.
 
 ///|
 test "bfloat16: the backend probe agrees with the widening it is used to explain" {
@@ -67,10 +68,11 @@ test "bfloat16: the backend probe agrees with the widening it is used to explain
 }
 
 ///|
-test "bfloat16: signaling NaNs come back quiet-in-place, not shifted" {
+test "bfloat16: signaling NaNs come back in place or quieted in place, never shifted" {
   let j = js_value_route_quiets_nans()
   let mut sig = 0
   let mut in_place = 0
+  let mut kept_signaling = 0
   let mut shifted = 0
   for i in 0..<65536 {
     let bits = i.to_uint16()
@@ -81,9 +83,11 @@ test "bfloat16: signaling NaNs come back quiet-in-place, not shifted" {
     sig = sig + 1
     let want = bits.to_uint() << 16
     let u = f32_pattern(d.to_f32())
-    let in_place_want = want | 0x00400000
-    if u == in_place_want {
+    if u == (want | 0x00400000) {
       in_place = in_place + 1
+    }
+    if u == want {
+      kept_signaling = kept_signaling + 1
     }
     // The shift formula is counted too, but only to record that it does *not*
     // describe this backend: `shifted` must stay 0 wherever `in_place` is 126.
@@ -95,22 +99,30 @@ test "bfloat16: signaling NaNs come back quiet-in-place, not shifted" {
   // 2 signs x 63 signaling payloads.
   inspect(sig, content="126")
   if j {
-    // The backend has one NaN shape: every signaling pattern gets the quiet bit
-    // and nothing else moves.
-    if in_place != 126 {
+    // The backend has one NaN *shape*: every signaling pattern keeps its sign,
+    // exponent and payload, and may or may not get the quiet bit. Whether it
+    // does is **not** a property of the pattern — measured 2026-11-29 on the
+    // same `moonc v1.0.0-rc1`: a standalone sweep quieted all 126 fourteen
+    // passes in a row, while inside the full suite `0x7F81` came back quieted
+    // and its mirror `0xFF81` did not. An earlier version of this file asserted
+    // `in_place == 126` and passed only because it ran alone. The invariant
+    // below is what the backend does promise; the two counts are recorded so
+    // a reader can see which way this run went, and are not asserted.
+    if in_place + kept_signaling != 126 {
       fail(
-        "expected 126 quiet-in-place results on this backend, measured a different count",
+        "expected every signaling pattern to come back as want or want|quiet, measured a third shape",
       )
     }
-    inspect(in_place, content="126")
+    inspect(in_place + kept_signaling, content="126")
     // The shift formula the original expectation used describes no pattern here:
     // `((want & 0x007FFFFF) >> 1) | 0x7FC00000` sets the quiet bit *and* moves the
-    // payload, which the backend does not do.
+    // payload, which the backend never does.
     inspect(shifted, content="0")
   } else {
     // Patterns are kept: nothing changes, and the two formulas each disagree with
     // the observation somewhere, which is what makes the counts above meaningful.
     inspect(in_place, content="0")
+    inspect(kept_signaling, content="126")
     inspect(shifted, content="0")
   }
 }

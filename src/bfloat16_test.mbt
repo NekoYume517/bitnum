@@ -32,20 +32,31 @@ test "bfloat16: all 65536 patterns decode->encode byte-identical" {
 /// touches) and once on the `Float` that a caller actually gets. The second loop is
 /// the one that catches a backend, and it has to speak each backend's dialect:
 ///
-/// * wasm / wasm-gc — a reinterpred sNaN survives as signaling, and the high 16
+/// * wasm / wasm-gc — a reinterpreted sNaN survives as signaling, and the high 16
 ///   bits are the pattern.
-/// * js — there is no f32. A NaN in a JS *number* is always quiet and its payload
-///   is 7 bits, so a widened sNaN comes back as `0x7FC0` plus the top 7 payload
-///   bits: `0x7F81` → `0x7FC1`, while `0x3F00` (whose payload is invisible at
-///   payload-bit 7) comes back as the bare canonical NaN. Both are checked against
-///   the bit arithmetic rather than against a count somebody typed in.
+/// * js — there is no f32, the value is a JS number, and for a *signaling* NaN
+///   that route does not promise a bit pattern at all. Measured on `moonc
+///   v1.0.0-rc1`, js, all 65536 patterns: whether an sNaN comes back as `want`
+///   or as `want | quiet bit` depends on **execution, not on the pattern**. In one
+///   run of the full suite `0x7F81` came back quieted (`0x7FC10000`) and its
+///   mirror `0xFF81` came back untouched (`0xFF810000`); in a standalone sweep
+///   all 126 came back quieted, fourteen passes in a row. Same bits, different
+///   answer. So the js value route is asserted only for what it does promise:
+///   every non-NaN and every quiet NaN is exact, and every sNaN stays a NaN with
+///   its sign and its payload — the quiet bit is allowed to go either way.
+///
+/// The shift formula `((want & 0x7FFFFF) >> 1) | 0x7FC00000` was this test's js
+/// expectation for a round. It matched **no** pattern and the test stayed green,
+/// because a wrong rule also mismatches 126 times and 126 was the number it
+/// asserted. Asserting a *count* for the js route is what hid both that and the
+/// execution-dependence above; the route is now checked against an invariant.
 ///
 /// Measured on `moonc v1.0.0-rc1` (2026-11-30 toolchain 1.0 audit, BN-p); the split
 /// is not new in 1.0 — `0.1.20261117` has it too.
 test "bfloat16: to_f32 equals the pattern in the high 16 bits" {
   let mut pattern_bad = 0
   let mut value_bad = 0
-  let mut canonical_only = 0
+  let mut sNaN_shape_bad = 0
   let mut low_dirty = 0
   let j = js_value_route_quiets_nans()
   for i in 0..<65536 {
@@ -63,31 +74,50 @@ test "bfloat16: to_f32 equals the pattern in the high 16 bits" {
     if (u & 0xFFFF) != 0 {
       low_dirty = low_dirty + 1
     }
-    // wasm keeps the pattern. js has one NaN in a JS number, so a *signaling* NaN
-    // comes back as the quiet NaN with the 7-bit payload moved down one — `0x7F81` →
-    // `0x7FC1`. MEASURED on `moonc v1.0.0-rc1` across all 65536 patterns: every
-    // non-NaN and all 128 quiet NaNs are exact, and of the 126 signaling ones whose
-    // payload survives the move (both signs) every single one follows that rule.
-    // `0x7F7F` and `0x7FFF` are the two whose payload is invisible at that position
-    // (`(0x7F & 0x3F) << 1 == 0`); they land on the canonical quiet NaN.
     let signaling = d.kind == Nan && (d.significand & 0x40) == 0
-    let expected = if signaling && j {
-      ((want & 0x007FFFFF) >> 1) | 0x7FC00000
-    } else {
-      want
-    }
-    if signaling && j && (want & 0x007FFFFF) >> 1 != 0 {
-      canonical_only = canonical_only + 1
-    }
-    if u != expected {
+    if signaling {
+      // The one invariant every backend keeps: the value comes back as exactly
+      // `want` or `want` with the quiet bit (binary32 bit 22) set. That already
+      // says sign, exponent and the 7 payload bits are untouched and nothing
+      // else moved. A third shape — dropped payload, flipped sign, a shift —
+      // is a defect on any backend.
+      if u != want && u != (want | 0x00400000U) {
+        sNaN_shape_bad = sNaN_shape_bad + 1
+      }
+      // wasm / wasm-gc keep the pattern exactly, so there the quiet bit is not
+      // free: `u` must be `want`. On js it is not promised, so that bit is
+      // masked out (0xFFBFFFFF = every bit except bit 22).
+      if j {
+        if (u & 0xFFBFFFFFU) != (want & 0xFFBFFFFFU) {
+          value_bad = value_bad + 1
+        }
+      } else if u != want {
+        value_bad = value_bad + 1
+      }
+    } else if u != want {
+      // Non-NaN and quiet NaN: exact on every backend. This is the part of the
+      // js route that *is* a promise, 65536 - 126 patterns.
       value_bad = value_bad + 1
     }
   }
   inspect(pattern_bad, content="0")
-  inspect(value_bad, content=if j { "126" } else { "0" })
-  // 126 on js (2 signs x 63 surviving payloads), 0 on wasm/wasm-gc.
-  inspect(canonical_only, content=(if j { 126 } else { 0 }).to_string())
+  // 0 on every backend: the pattern route and the value route agree on every
+  // non-sNaN, and on sNaNs agree up to the quiet bit.
+  inspect(value_bad, content="0")
+  inspect(sNaN_shape_bad, content="0")
   inspect(low_dirty, content="0")
+}
+
+///|
+/// The two formulas are different rules, not two spellings of one — so that the
+/// retired shift formula cannot come back as the js expectation by coincidence.
+/// Neither is *the* js rule (see the test above); the point is only that they
+/// disagree, on the pattern the old comment used as its example.
+test "bfloat16: the retired shift formula is not the quiet-in-place rule" {
+  let want = 0x7F81U << 16
+  inspect(want | 0x00400000, content="2143354880")
+  inspect(((want & 0x007FFFFF) >> 1) | 0x7FC00000, content="2143322112")
+  assert_true((want | 0x00400000) != (((want & 0x007FFFFF) >> 1) | 0x7FC00000))
 }
 
 ///|
