@@ -70,21 +70,14 @@ test "api: every bitnum run quoted in API.md is the tool's output" {
 }
 
 ///|
-/// The line set of a `check` report depends on which verdict the pattern earns,
-/// and only the two branches that have a loss to explain print a `value` line.
-///
-/// That is the fact `API.md` now states and this test pins: the NaN payload
-/// renderer is reachable from `value` / `describe` / `table`, not from `check`,
-/// so a `check` run can never be the witness for a `value`-line rendering rule.
-test "check: only the branches that explain a loss print a value line" {
-  // `round-trip ok` — no value line, whatever the datum is.
+/// The line set of a `check` report includes a value line for NaNs, so the
+/// payload renderer is visible to users even on a byte-identical roundtrip.
+test "check: NaN and lossy branches print a value line" {
+  // Binary round trips and ordinary finite decimals have no value line.
   let ok_cases : Array[(String, String)] = [
-    ("binary16", "7E00"), // quiet NaN
-    ("bfloat16", "7FBF"), // signaling NaN
-    ("decimal32", "7DFFFFFF"), // NaN, every payload bit set
-    ("decimal64", "7C000000000049C5"), // NaN12345 — the pattern API.md quotes
-    ("decimal128", "7C0000000000000000000000000000C5"),
-    ("decimal64", "A2300000000003D0"), // -7.50, an ordinary finite datum
+    ("binary16", "7E00"),
+    ("bfloat16", "7FBF"),
+    ("decimal64", "A2300000000003D0"),
   ]
   for c in ok_cases {
     let (out, err, code) = check_report(c.0, c.1)
@@ -93,7 +86,18 @@ test "check: only the branches that explain a loss print a value line" {
     inspect(out.length(), content="3")
     inspect(api_value_line_index(out), content="-1")
   }
-  // The two branches that do print one: a non-canonical DPD group, and the
+  for
+    c in [
+      ("decimal32", "7DFFFFFF"),
+      ("decimal64", "7C000000000049C5"),
+      ("decimal128", "7C0000000000000000000000000000C5"),
+    ] {
+    let (out, err, code) = check_report(c.0, c.1)
+    inspect(code, content="0")
+    inspect(err.length(), content="0")
+    assert_true(out.any(fn(line) { line.has_prefix("value NaN") }))
+  }
+  // The two branches that also explain a loss: a non-canonical DPD group, and the
   // Infinity family's ignored bits.
   for c in [("decimal32", "2250016E"), ("decimal32", "79000000")] {
     let (out, _, code) = check_report(c.0, c.1)
@@ -101,8 +105,7 @@ test "check: only the branches that explain a loss print a value line" {
     inspect(out.length(), content="4")
     inspect(api_value_line_index(out), content="2")
   }
-  // The other half of the split: `value` does render the payload, at the
-  // coefficient continuation width (two DPD groups ⇒ six digits, not nine).
+  // `value` shares the same coefficient-continuation-width rendering.
   let (vout, _, vcode) = value_report("decimal64", "7C000000000049C5")
   inspect(vcode, content="0")
   inspect(vout.join("\n").contains("value=NaN12345"), content="true")

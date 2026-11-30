@@ -85,6 +85,9 @@ fn program_argv() -> Array[String] {
 ///|
 fn main raise {
   let args = program_argv()
+  // wasm-gc has no separate stderr (`eprintln` falls back to stdout), so advisory
+  // notes would be appended to the one authoritative hex line.
+  note_enabled.val = should_emit_note(backend_has_stderr())
   if args.length() < 2 {
     eprintln(usage_text())
     @sys.exit(EXIT_USAGE)
@@ -595,13 +598,43 @@ fn binary32_underflow_note(text : String) -> String {
 }
 
 ///|
+/// Whether this backend has a **separate stderr**.
+///
+/// Wasm GC does not: core's `console.mbt` says `eprintln` "Currently not
+/// supported on Wasm-gc backend, will fallback to standard output". `bits`
+/// writes exactly one line of hex to stdout and the rounding note to stderr, so
+/// on wasm-gc `bitnum bits bfloat16 1e-46` printed two lines where the contract
+/// promises one machinereadable hex value (2026-12-01 reproduction).
+#cfg(target="wasm-gc")
+fn backend_has_stderr() -> Bool {
+  false
+}
+
+///|
+#cfg(not(target="wasm-gc"))
+fn backend_has_stderr() -> Bool {
+  true
+}
+
+///|
+/// Should an advisory note be written out? A note is redundant with the value
+/// itself; corrupting the one authoritative hex line is not a trade worth making.
+fn should_emit_note(has_stderr : Bool) -> Bool {
+  has_stderr
+}
+
+///|
+/// Gate for advisory notes, set once in `main`.
+let note_enabled : Ref[Bool] = { val: true, }
+
+///|
 /// Print a `bits` outcome: the hex to stdout, the note to stderr, and the exit
 /// code from what actually happened.
 fn report_bits_outcome(outcome : BitsOutcome) -> Int32 raise {
   match outcome {
     BitsHex(hex, note) => {
       println(hex)
-      if note != "" {
+      if note != "" && note_enabled.val {
         eprintln("bitnum: note: \{note}")
       }
       EXIT_OK
@@ -971,7 +1004,17 @@ fn cmd_check(format_name : String, hex : String) -> Int32 raise {
       }
       let same = back.compare(raw) == 0
       match classify_decimal_check(decoded, same) {
-        CheckRoundTrip => report_bits_check(f.to_hex(raw), f.to_hex(back), true)
+        CheckRoundTrip =>
+          if decoded.value.kind.label() == "nan" ||
+            decoded.value.kind.label() == "signaling-nan" {
+            println("in    \{f.to_hex(raw)}")
+            println("out   \{f.to_hex(back)}")
+            println("value \{decimal_value_text(f, decoded.value)}")
+            println("result: round-trip ok")
+            EXIT_OK
+          } else {
+            report_bits_check(f.to_hex(raw), f.to_hex(back), true)
+          }
         CheckInfinityPadding => {
           println("in    \{f.to_hex(raw)}")
           println("out   \{f.to_hex(back)}")

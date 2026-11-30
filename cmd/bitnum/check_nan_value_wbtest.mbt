@@ -17,17 +17,7 @@
 /// result: round-trip ok
 /// ```
 ///
-/// This is the same defect class as BN-18-1 (the `describe` line dropped the
-/// payload too) on the one other rendering path that had no test. The
-/// width-aware renderer already existed; the two `main.mbt` call sites simply
-/// were not using it.
-///
-/// The assertions here are on the renderer directly, because `println` cannot be
-/// captured from a whitebox test: the width-aware text for a non-zero payload
-/// must differ from the width-less text (which is exactly `NaN`), and must name
-/// the payload. The CLI half is locked by construction in `src/` instead — the
-/// `value` line and the `describe` line are one renderer, and `describe` is
-/// tested against the same width (`describe_nan_test.mbt`, BN-18-1).
+/// Fix is covered by the renderer checks plus a CLI report-path assertion.
 test "check value line: a NaN payload is rendered at the format's field width" {
   let f : @lib.DecimalFormat = @lib.Decimal64
   let payload = 1671168
@@ -41,10 +31,6 @@ test "check value line: a NaN payload is rendered at the format's field width" {
 
 ///|
 test "check value line: the infinity-padding family keeps the NaN payload" {
-  // The pattern `check` classifies as infinity padding carries bits the encoder
-  // drops. For a *NaN* that classification cannot happen (NaN has no ignored
-  // bits), so the interesting case is that the payload survives the re-encode
-  // and that both renderings of it agree once the width is known.
   let formats : Array[@lib.DecimalFormat] = [
     @lib.Decimal32,
     @lib.Decimal64,
@@ -62,7 +48,6 @@ test "check value line: the infinity-padding family keeps the NaN payload" {
       let raw = f.encode_raw(v) catch { _ => continue }
       let decoded = f.decode_raw(raw)
       inspect(decoded.value.coefficient, content=p.to_string(radix=10))
-      // The line `check` actually prints, through the call site itself.
       let rendered = decimal_value_text(f, decoded.value)
       inspect(rendered.has_prefix("NaN"), content="true")
       if p != BigInt::from_int(0) {
@@ -84,6 +69,14 @@ test "check value line: sNaN with a payload is spelled the same way" {
   let rendered = decimal_value_text(f, v)
   inspect(rendered.has_prefix("sNaN"), content="true")
   inspect(rendered == "sNaN", content="false")
-  // And the width-less entry point stays the bare spelling, unchanged.
   inspect(v.to_scientific_string(), content="sNaN")
+}
+
+///|
+test "check reports the decimal64 NaN payload value line" {
+  let (out, err, code) = check_report("decimal64", "7C000000000049C5")
+  inspect(code, content="0")
+  inspect(err.length(), content="0")
+  assert_true(out.any(fn(line) { line == "value NaN12345" }))
+  assert_true(out.contains("result: round-trip ok"))
 }

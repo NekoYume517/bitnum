@@ -195,7 +195,16 @@ fn check_report(
       let same = back.compare(raw) == 0
       match classify_decimal_check(decoded, same) {
         CheckRoundTrip =>
-          check_lines(f.to_hex(raw), f.to_hex(back), true, out, err)
+          if decoded.value.kind.label() == "nan" ||
+            decoded.value.kind.label() == "signaling-nan" {
+            out.push("in    \{f.to_hex(raw)}")
+            out.push("out   \{f.to_hex(back)}")
+            out.push("value \{decimal_value_text(f, decoded.value)}")
+            out.push("result: round-trip ok")
+            (out, err, EXIT_OK)
+          } else {
+            check_lines(f.to_hex(raw), f.to_hex(back), true, out, err)
+          }
         CheckInfinityPadding => {
           out.push("in    \{f.to_hex(raw)}")
           out.push("out   \{f.to_hex(back)}")
