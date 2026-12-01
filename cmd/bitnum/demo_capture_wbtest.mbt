@@ -51,7 +51,11 @@ fn value_report(
           (out, err, EXIT_OK)
         }
         None => {
-          err.push("bitnum: " + demo_hex_rejection(hex, "binary16"))
+          // 这一支是 bfloat16 的拒绝路径，宽度诊断的格式名必须是 bfloat16。
+          // 曾复制粘贴成 binary16：真实 CLI 由 `expect_two_bytes(hex, "bfloat16")`
+          // 打 `bfloat16 is 2 bytes, got N`，而这个 DEMO 回放镜像会给出
+          // `binary16 is ...`。当前 DEMO 没有 bfloat16 错宽块，所以一直是潜在分叉。
+          err.push("bitnum: " + demo_hex_rejection(hex, "bfloat16"))
           (out, err, EXIT_DATA)
         }
       }
@@ -301,4 +305,12 @@ fn decimal_hex_rejection(f : @lib.DecimalFormat, hex : String) -> String {
 /// The sentence `check_format` writes for an unrecognised format name.
 fn unknown_format_rejection(name : String) -> String {
   "bitnum: unknown format '\{@lib.printable_text(name)}' (expected binary16, bfloat16, decimal32, decimal64, decimal128)"
+}
+
+///|
+test "demo mirror: bfloat16 value 的错宽诊断说的是 bfloat16" {
+  let (_, err, code) = value_report("bfloat16", "010203")
+  assert_eq(code, EXIT_DATA)
+  assert_eq(err.length(), 1)
+  assert_eq(err[0], "bitnum: bfloat16 is 2 bytes, got 3")
 }
