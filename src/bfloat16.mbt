@@ -237,6 +237,90 @@ pub fn of_f32_round(f : Float) -> FloatConversion {
 }
 
 ///|
+/// Round a **binary64** to bfloat16 in one step.
+///
+/// The two-step route — `Float::from_double(x)` and then `of_f32` — rounds twice,
+/// and the first rounding is invisible to the second: it can move a value onto a
+/// bfloat16 *tie* that the value did not sit on, after which the tie rule sends it
+/// the wrong way. Every bfloat16 midpoint has a band of binary64 values just below
+/// it where that happens, and the `inexact` flag cannot catch it because the
+/// two-step answer is inexact as well (2026-12-03 audit, BN-43-1: 16319 of the
+/// 32639 midpoints answered one ulp high).
+///
+/// So the decomposition starts from the binary64 itself: `value = m * 2^e` with
+/// `m` a non-negative integer, rounded with the same exact integer
+/// quotient/remainder arithmetic as `of_f32_pattern` — a tie is
+/// `2 * remainder == divisor`, never a floating-point comparison.
+///
+/// NaN: the payload bits that fit (6) are kept and the quiet bit is forced, with
+/// `inexact` reporting whether payload information was actually discarded — the
+/// same rule and the same reading of the flag as `of_f32_pattern`.
+pub fn bfloat16_of_f64(x : Double, mode : RoundingMode) -> FloatConversion {
+  let u = x.reinterpret_as_uint64()
+  let sign = (u >> 63).to_int()
+  let exp_field = ((u >> 52) & 0x7FFUL).to_int()
+  let mantissa = u & 0x000FFFFFFFFFFFFFUL
+
+  if exp_field == 0x7FF {
+    if mantissa == 0 {
+      let bits = (sign << 15) | 0x7F80
+      return FloatConversion::{ bits: bits.to_uint16(), inexact: false, }
+    }
+    // The payload bits are the six immediately **below** the binary64 quiet bit
+    // (bit 51), which is the same place `of_f32_pattern` reads them relative to
+    // binary32's quiet bit (22). Reading from bit 51 down would fold the source
+    // quiet bit into the payload and turn the canonical `0x7FC0` into `0x7FE0`
+    // for every NaN the CLI produces.
+    let payload = ((mantissa >> 45) & 0x3FUL).to_int()
+    let dropped = (mantissa & 0x00001FFFFFFFFFFFUL) != 0UL
+    let bits = (sign << 15) | 0x7FC0 | payload
+    return FloatConversion::{ bits: bits.to_uint16(), inexact: dropped, }
+  }
+
+  if exp_field == 0 && mantissa == 0 {
+    let bits = sign << 15
+    return FloatConversion::{ bits: bits.to_uint16(), inexact: false, }
+  }
+
+  let (m, e) = if exp_field == 0 {
+    (mantissa, -1074)
+  } else {
+    (mantissa | 0x0010000000000000UL, exp_field - 1023 - 52)
+  }
+  let bl = bit_length64(m)
+  let p = bl - 1 + e
+
+  if p < -126 {
+    // bfloat16 subnormal: quantum is 2^-133.
+    let (n, inexact) = round_to_quantum(m, e, -133, mode, sign == 1)
+    if n >= 0x80UL {
+      let bits = (sign << 15) | 0x0080
+      return FloatConversion::{ bits: bits.to_uint16(), inexact, }
+    }
+    let bits = (sign << 15) | n.to_int()
+    return FloatConversion::{ bits: bits.to_uint16(), inexact, }
+  }
+
+  let (sig, inexact) = round_to_quantum(m, e, p - 7, mode, sign == 1)
+  let mut sig = sig
+  let mut exp = p + 127
+  if sig >= 0x100UL {
+    sig = sig >> 1
+    exp = exp + 1
+  }
+  if exp > 254 {
+    let bits = if overflow_to_infinity(mode, sign == 1) {
+      (sign << 15) | 0x7F80
+    } else {
+      (sign << 15) | 0x7F7F
+    }
+    return FloatConversion::{ bits: bits.to_uint16(), inexact: true, }
+  }
+  let bits = (sign << 15) | (exp << 7) | (sig.to_int() - 0x80)
+  FloatConversion::{ bits: bits.to_uint16(), inexact, }
+}
+
+///|
 /// The pattern `BFloat16::to_f32` is specified to produce for one bfloat16
 /// pattern — computed **without ever forming a `Float`** (2026-11-30 toolchain
 /// 1.0 audit, BN-p).
@@ -250,7 +334,10 @@ pub fn of_f32_round(f : Float) -> FloatConversion {
 /// the quiet bit then survives depends on which backend moved the value, because
 /// JS has one number type and normalises any NaN it touches to the canonical quiet
 /// one. Under `moonc v1.0.0-rc1` the wasm backend answered `0x7F810000` for
-/// `to_f32(0x7F81)` and the js backend `0x7FC00000`. THE SAME SPLIT EXISTED ON
+/// `to_f32(0x7F81)` and the js backend `0x7FC10000` — the payload survives at bit
+/// 16, only the quiet bit is set (`bfloat16_backend_lock_test.mbt` pins
+/// `2143354880`; an earlier draft of this comment said `0x7FC00000`, which would
+/// mean the payload was dropped, and the lock would have red). THE SAME SPLIT EXISTED ON
 /// 0.1.20261117 — it was latent, not introduced by 1.0 — but it is what made
 /// bfloat16 the one format whose backend results were not interchangeable, so it
 /// is closed here rather than documented as a platform difference.

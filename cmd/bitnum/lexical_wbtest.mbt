@@ -92,8 +92,17 @@ test "bits: the binary-format lexer accepts these special-value spellings" {
   // sign prefix is lexically accepted but does not produce a *signed* NaN — `-nan` is
   // handed to core's parser, which drops the sign, so this is 0x7E00 and not 0xFE00.
   // Recording that asymmetry is the point of this test.
+  //
+  // BN-43-1 (2026-12-03): the two spellings the CLI matches itself answer
+  // `quiet_nan_double()` — payload 0. The four that go to core's parser answer
+  // `0x7FF8000000000001` — the same quiet NaN with diagnostic payload **1**. bfloat16
+  // has six payload bits and payload 1 is below them, so those four really are lossy
+  // and bfloat16 now says so. Until this round the binary32 hop swallowed the low
+  // payload bit before the codec ever saw it, and the note claimed nothing was lost.
   let nans : Array[String] = ["nan", "NaN", "NAN", "+nan", "-nan", "-NAN"]
   for lit in nans {
+    // Only the two spellings the CLI spells itself have a zero payload.
+    let own_spelling = lit == "nan" || lit == "NaN"
     match binary16_bits(lit) {
       BitsHex(hex, note) => {
         inspect(hex, content="7E00")
@@ -105,8 +114,11 @@ test "bits: the binary-format lexer accepts these special-value spellings" {
     match bfloat16_bits(lit) {
       BitsHex(hex, note) => {
         inspect(hex, content="7FC0")
-        // All six payload bits survive, so nothing is lost.
-        inspect(note, content="")
+        // All six payload bits survive; payload *0* loses nothing, payload 1 does.
+        inspect(
+          note,
+          content=if own_spelling { "" } else { "rounded (inexact)" },
+        )
       }
       BitsRejected(r) => inspect("rejected: \{r}", content="accepted")
     }

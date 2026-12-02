@@ -11,6 +11,8 @@ pub let bfloat16_bias : Int32
 
 pub let bfloat16_exp_bits : Int32
 
+pub fn bfloat16_of_f64(Double, RoundingMode) -> FloatConversion
+
 pub let bfloat16_patterns : Int32
 
 pub let bfloat16_sig_bits : Int32

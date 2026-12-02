@@ -17,7 +17,7 @@ $ moon check
 Finished. moon: ran 1 task, now up to date
 
 $ moon test
-Total tests: 246, passed: 246, failed: 0.
+Total tests: 249, passed: 249, failed: 0.
 
 $ moon build --target wasm
 Artifacts:
@@ -621,10 +621,10 @@ bitnum: note: '1e999' is too large for binary64; rounded to infinity (inexact)
 
 ```
 $ moon test
-Total tests: 246, passed: 246, failed: 0.
+Total tests: 249, passed: 249, failed: 0.
 ```
 
-246 条测试的覆盖规模（不是"246 个断言"，是 246 条测试里有几条是穷举）：
+249 条测试的覆盖规模（不是"249 个断言"，是 249 条测试里有几条是穷举）：
 
 | 测试 | 规模 |
 |---|---|

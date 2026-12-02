@@ -629,7 +629,7 @@ fn bfloat16_bits(text : String) -> BitsOutcome {
 
 ///|
 fn bfloat16_convert(x : Double, overflow : Bool, text : String) -> BitsOutcome {
-  // The narrow first step is `Double -> Float`, and its overflow is invisible to
+  // The narrowing is `Double -> Float`, and its overflow is invisible to
   // `of_f32`: an f32 infinity converts to a bfloat16 infinity *exactly*, so the
   // codec's `inexact` flag stays false. Diagnosing it must therefore look at what
   // the narrowing actually produced, not at a threshold guess — round-to-nearest
@@ -637,6 +637,12 @@ fn bfloat16_convert(x : Double, overflow : Bool, text : String) -> BitsOutcome {
   // `mag > max` test would be both wrong at the boundary and need an exact
   // 17-digit decimal constant.
   let narrowed = Float::from_double(x)
+  // The *value*, though, is rounded once and only once, straight from the
+  // binary64: `narrowed` is a diagnosis of the binary32 range, never the operand
+  // the bfloat16 pattern comes from. Feeding it to `of_f32` rounded the literal
+  // twice, and the first rounding could land on a bfloat16 tie the literal was
+  // not on — one ulp high, with `inexact` set either way (BN-43-1).
+  let conv = @lib.bfloat16_of_f64(x, @lib.NearestEven)
   if not(overflow) && narrowed.is_inf() && not(x.is_inf()) {
     let bits = if x < 0.0 { 0xFF80 } else { 0x7F80 }
     return BitsHex(
@@ -650,7 +656,6 @@ fn bfloat16_convert(x : Double, overflow : Bool, text : String) -> BitsOutcome {
   if not(overflow) && x == 0.0 {
     let z = underflow_note(text)
     if z != "" {
-      let conv = @lib.of_f32(narrowed, @lib.NearestEven)
       return BitsHex(hex_of_bytes(word_to_bytes(conv.bits.to_uint(), 2)), z)
     }
   }
@@ -661,13 +666,11 @@ fn bfloat16_convert(x : Double, overflow : Bool, text : String) -> BitsOutcome {
   // is the step that lost the value, so the note has to be decided on it — the same
   // reasoning that made BN-B4 inspect `narrowed` rather than a magnitude threshold.
   if not(overflow) && narrowed == 0.0F && not(x == 0.0) {
-    let conv = @lib.of_f32(narrowed, @lib.NearestEven)
     return BitsHex(
       hex_of_bytes(word_to_bytes(conv.bits.to_uint(), 2)),
       binary32_underflow_note(text),
     )
   }
-  let conv = @lib.of_f32(narrowed, @lib.NearestEven)
   // The first step can also round to an ordinary finite binary32 value which is
   // then an exact bfloat16. Widening that Float back to Double is exact, so this
   // comparison detects the otherwise-hidden first step. NaN is excluded because

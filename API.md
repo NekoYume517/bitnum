@@ -177,6 +177,7 @@ pub fn of_f32_truncate_pattern(UInt) -> UInt16                   // 同上，输
 pub fn of_f32(Float, RoundingMode) -> FloatConversion            // 显式舍入
 pub fn of_f32_pattern(UInt, RoundingMode) -> FloatConversion     // 同上，输入是位模式
 pub fn of_f32_round(Float) -> FloatConversion                    // = of_f32(_, NearestEven)
+pub fn bfloat16_of_f64(Double, RoundingMode) -> FloatConversion  // 一步到位：binary64 → bfloat16，不经 f32
 pub fn truncate_round_differ(Float) -> Bool                     // 两者是否分歧
 ```
 
