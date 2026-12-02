@@ -7,19 +7,26 @@
 //     $ bitnum check decimal32 7DFFFFFF
 //     value NaN891999999        # 多了三位，来自字段上方的 5 位
 //
-// `check` has never printed a `value` line on its `round-trip ok` branch —
-// `report_bits_check` is three `println`s and has no such line, in the first
-// commit as in this one — and a NaN pattern cannot reach either branch that does
-// print one: the redundant-DPD branch needs `redundant_groups > 0`, which
-// `decode_raw` only counts for finite data, and the other branch needs the datum
-// to be Infinity. So the "两个出口给出不同后缀" observation in that paragraph was
-// an observation of the *function* `decimal_value_text` — what
-// `four_paths_agree_wbtest.mbt` compares — written down as if a CLI run had shown
-// it. A reader who copies the command gets a three-line report with no value line
-// and exit 0.
+// At that time `check` printed no `value` line on its `round-trip ok` branch at
+// all — `report_bits_check` was three `println`s, in the first commit as in that
+// one — and a NaN pattern could reach neither of the branches that did print one:
+// the redundant-DPD branch needs `redundant_groups > 0`, which `decode_raw` only
+// counts for finite data, and the other branch needs the datum to be Infinity. So
+// the "两个出口给出不同后缀" observation in that paragraph was an observation of the
+// *function* `decimal_value_text` — what `four_paths_agree_wbtest.mbt` compares —
+// written down as if a CLI run had shown it. A reader who copies the command gets
+// the report `check` really produces.
+//
+// (`a07d350` later gave the NaN round-trip the `value` line `API.md` §6 documents,
+// which is why the line-set assertions below expect four lines for a NaN payload
+// and three for everything else.)
 //
 // The judgement is the block (every quoted run, replayed) and the shape (which
 // branch prints how many lines), not a count of anything.
+//
+// Like the DEMO replay, this file reads the *product* report builders
+// (`value_report` / `check_report`), which are the bodies of `cmd_value` /
+// `cmd_check` themselves — there is no second spelling of the formatting.
 
 ///|
 /// The block after each `$ bitnum …` line of `API.md` must be the report the tool
@@ -80,11 +87,11 @@ test "check: NaN and lossy branches print a value line" {
     ("decimal64", "A2300000000003D0"),
   ]
   for c in ok_cases {
-    let (out, err, code) = check_report(c.0, c.1)
-    inspect(code, content="0")
-    inspect(err.length(), content="0")
-    inspect(out.length(), content="3")
-    inspect(api_value_line_index(out), content="-1")
+    let report = check_report(c.0, c.1)
+    inspect(report.code, content="0")
+    inspect(report.err.length(), content="0")
+    inspect(report.out.length(), content="3")
+    inspect(api_value_line_index(report.out), content="-1")
   }
   for
     c in [
@@ -92,23 +99,23 @@ test "check: NaN and lossy branches print a value line" {
       ("decimal64", "7C000000000049C5"),
       ("decimal128", "7C0000000000000000000000000000C5"),
     ] {
-    let (out, err, code) = check_report(c.0, c.1)
-    inspect(code, content="0")
-    inspect(err.length(), content="0")
-    assert_true(out.any(fn(line) { line.has_prefix("value NaN") }))
+    let report = check_report(c.0, c.1)
+    inspect(report.code, content="0")
+    inspect(report.err.length(), content="0")
+    assert_true(report.out.any(fn(line) { line.has_prefix("value NaN") }))
   }
   // The two branches that also explain a loss: a non-canonical DPD group, and the
   // Infinity family's ignored bits.
   for c in [("decimal32", "2250016E"), ("decimal32", "79000000")] {
-    let (out, _, code) = check_report(c.0, c.1)
-    inspect(code, content="1")
-    inspect(out.length(), content="4")
-    inspect(api_value_line_index(out), content="2")
+    let report = check_report(c.0, c.1)
+    inspect(report.code, content="1")
+    inspect(report.out.length(), content="4")
+    inspect(api_value_line_index(report.out), content="2")
   }
   // `value` shares the same coefficient-continuation-width rendering.
-  let (vout, _, vcode) = value_report("decimal64", "7C000000000049C5")
-  inspect(vcode, content="0")
-  inspect(vout.join("\n").contains("value=NaN12345"), content="true")
+  let vreport = value_report("decimal64", "7C000000000049C5")
+  inspect(vreport.code, content="0")
+  inspect(vreport.out.join("\n").contains("value=NaN12345"), content="true")
 }
 
 ///|

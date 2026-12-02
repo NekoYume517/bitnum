@@ -17,7 +17,7 @@ $ moon check
 Finished. moon: ran 1 task, now up to date
 
 $ moon test
-Total tests: 244, passed: 244, failed: 0.
+Total tests: 246, passed: 246, failed: 0.
 
 $ moon build --target wasm
 Artifacts:
@@ -621,10 +621,10 @@ bitnum: note: '1e999' is too large for binary64; rounded to infinity (inexact)
 
 ```
 $ moon test
-Total tests: 244, passed: 244, failed: 0.
+Total tests: 246, passed: 246, failed: 0.
 ```
 
-242 条测试的覆盖规模（不是"242 个断言"，是 242 条测试里有几条是穷举）：
+246 条测试的覆盖规模（不是"246 个断言"，是 246 条测试里有几条是穷举）：
 
 | 测试 | 规模 |
 |---|---|
@@ -650,12 +650,13 @@ Total tests: 244, passed: 244, failed: 0.
 | `docs/DEMO.md` 的全部 `bitnum` 块 | **53** 条命令逐行回放，含退出码与 stdout/stderr 分配（48 条 `value`/`bits`/`check` 由 `cmd/bitnum/demo_replay_wbtest.mbt` 回放，5 条 `table` 由 `cmd/bitnum/table_wbtest.mbt`） |
 | 拒绝语的行形态 | CRLF / C0 / C1 / 格式字符 / 孤立代理项共 9 个码元在 `printable_text` 下的转义，**`Cf` 全域 180 个码点逐点 + 22 个块各自两侧的边界**（正反两向，`src/printable_text_test.mbt`），astral 转义写满自己那几位十六进制，加 3 条端到端 `describe` 断行 |
 | `API.md` 里引用的运行 | 三条 `$ bitnum` 命令逐行回放（`cmd/bitnum/api_replay_wbtest.mbt`）：引用的输出必须等于工具输出（行尾 `#` 注记除外），另锁 `check` 每个分支的行集合 —— `round-trip ok` 三行且无 `value` 行，non-canonical / infinity 四行且 `value` 在第三行 |
+| `$ python scripts/*.py` 两块 | 本文件里唯一**不能回放**的输出（`moon test` 里不起 Python 进程）。块里的数字改由 `cmd/bitnum/doc_block_count_wbtest.mbt` 对着产物核：三行 `exact=` / `noncanonical=` / `fail=` 合计 **496 / 72 / 0**，加起来等于 `examples/vectors-decimal.tsv` 的 **568** 行；binary16 的 `(990 rows)` 等于该文件的 **990** 行 |
 | 渲染口径矩阵 | **5** 格式 × 6 个 datum 的 `value` token（`0` / `-0` / `±Infinity` / `NaN` / `-NaN`） |
 | 最大有限值之上的中点 | 2 格式 × 5 模式 × 双符号（B4 补的那一格） |
 | 舍入模式 | 5 种 × 向量表 |
-| `bits` 非法字面量 | **40 条断言**（`lexical_wbtest` 26 + `hex_input_wbtest` 10 + `parse_surrogate_wbtest` 4），分布在 7 个测试里；2026-11-29 按源码实数重写（旧行写"9 条（6+4+9+2+8+2+3）"，括注合计 34，与 9 对不上，也从未对过） |
+| `bits` 非法字面量 | **42 条断言**（`lexical_wbtest` 26 + `hex_input_wbtest` 12 + `parse_surrogate_wbtest` 4），分布在 7 个测试里；2026-11-29 按源码实数重写（旧行写"9 条（6+4+9+2+8+2+3）"，括注合计 34，与 9 对不上，也从未对过）；2026-12-03 的 42/12 是 `hex_input_wbtest` 补了两条「拒绝语含原文本」的断言后的实数 |
 
-`bits` 那 40 条断言的是退出码、stdout/stderr 的分配、以及拒绝措辞里含原输入文本 ——
+`bits` 那 42 条断言的是退出码、stdout/stderr 的分配、以及拒绝措辞里含原输入文本 ——
 不是 `0000` 这 4 个字符。修复前后 hex 可能相同（例如本来就该是 `+0` 的输入），
-只比 hex 的测试抓不到 BN-1。这里的 40 由 `cmd/bitnum/doc_block_count_wbtest.mbt`
+只比 hex 的测试抓不到 BN-1。这里的 42 由 `cmd/bitnum/doc_block_count_wbtest.mbt`
 从三个文件的 `inspect(` 调用数直接读出，改源码而不改文档会让该测试红。

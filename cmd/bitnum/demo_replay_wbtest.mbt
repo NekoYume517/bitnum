@@ -1,8 +1,8 @@
 // bitnum DEMO — the third rendering path, locked the way `table` is.
 //
 // `docs/DEMO.md` promises, in its own header, that "每一条输出都是**实际跑出来的**"
-// and that "要复核任意一条，复制 `$` 开头的命令在仓库根目录执行即可". Two of its
-// 53 blocks were locked by a test (`table`, via `table_wbtest.mbt`); the other 48
+// and that "要复核任意一条，复制 `$` 开头的命令在仓库根目录执行即可". Two of its 53
+// blocks were locked by a test (`table`, via `table_wbtest.mbt`); the other 48
 // quoted `bitnum …` runs were not, and round 19 replayed all 53 against the real
 // binary. Exactly one had drifted:
 //
@@ -14,50 +14,50 @@
 // BN-18-1 had fixed the *code* for precisely that payload case and updated the
 // `describe` prose around it, but this block was never re-run.
 //
-// The comparison below reads the block out of the document and calls the same
-// `cmd_value` / `cmd_bits` / `cmd_check` entries `dispatch` calls (see the report
-// extractors in `demo_capture_wbtest.mbt`), so a row that moves in the code and
-// not in the document fails here. `println` cannot be captured from a whitebox
-// test, so what is asserted is the *report text* each command produces — the
-// `describe_*` rendering for `value`, the `BitsOutcome` for `bits`, and the
-// verdict lines for `check` — assembled in the order and on the stream the
-// document quotes.
+// **The replay calls the product code, not a copy of it** (round 39). Until this
+// round the block's expected output came from `demo_capture_wbtest.mbt`, which held
+// hand-written twins of `cmd_value` / `cmd_check` (`value_report`, `check_report`)
+// that had to be edited in step with `main.mbt` — and had already drifted once, its
+// bfloat16 branch printing `binary16 is 2 bytes, got 3` (BN-mirror, `57ccd3b`).
+// The CLI now builds a `CliReport` instead of printing, so `value_report`,
+// `bits_report` and `check_report` *are* the subcommands' bodies: `cmd_value` is
+// `emit(value_report(…))`. A rendering that moves in the code therefore moves here
+// on the same compile, and there is no second spelling left to forget.
 //
 // Not covered: `moon check` / `moon test` / `moon fmt` blocks (their task counts
 // move with the build cache, and the document says so) and the two
 // `python scripts/*.py` runs (they belong to `scripts/`).
 
 ///|
-/// The command a DEMO block quotes, replayed.
+/// The command a DEMO block quotes, replayed: the command line, and the report the
+/// product function for that subcommand produced.
 struct DemoCase {
   sub : String
   format : String
   arg : String
-  exit : Int32
-  stdout : Array[String]
-  stderr : Array[String]
+  report : CliReport
 }
 
 ///|
 fn demo_case(sub : String, format : String, arg : String) -> DemoCase {
-  let (out, err, code) = match sub {
+  let report = match sub {
     "value" => value_report(format, arg)
     "bits" => bits_report(format, arg)
     _ => check_report(format, arg)
   }
-  { sub, format, arg, exit: code, stdout: out, stderr: err, }
+  { sub, format, arg, report, }
 }
 
 ///|
 /// The block's lines as the document writes them: stdout, then stderr, then the
 /// literal `exit=N` line the document appends to non-zero exits.
 fn demo_expected_lines(c : DemoCase) -> Array[String] {
-  let lines = c.stdout.copy()
-  for l in c.stderr {
+  let lines = c.report.out.copy()
+  for l in c.report.err {
     lines.push(l)
   }
-  if c.exit != 0 {
-    lines.push("exit=\{c.exit}")
+  if c.report.code != 0 {
+    lines.push("exit=\{c.report.code}")
   }
   lines
 }
@@ -152,4 +152,25 @@ test "demo: every quoted bitnum run in DEMO.md is the tool's output, line for li
     compared = compared + 1
   }
   inspect(compared, content="48")
+}
+
+///|
+/// BN-mirror, kept as a regression on the *product* path now that the mirror is
+/// gone: the width diagnostic names the format the caller asked for.
+///
+/// The hand-written twin that used to live in `demo_capture_wbtest.mbt` had this
+/// branch copied from binary16, so the replay would have printed
+/// `binary16 is 2 bytes, got 3` for a bfloat16 argument while the tool printed
+/// `bfloat16 …`. The copy is deleted; this assertion now reads the one function
+/// `cmd_value` itself calls.
+test "demo mirror: bfloat16 value 的错宽诊断说的是 bfloat16" {
+  let report = value_report("bfloat16", "010203")
+  inspect(report.code, content="1")
+  inspect(report.out.length(), content="0")
+  inspect(report.err.length(), content="1")
+  inspect(report.err[0], content="bitnum: bfloat16 is 2 bytes, got 3")
+  // And the binary16 sibling, so a future swap of the two names is visible from
+  // both sides rather than from one.
+  let report16 = value_report("binary16", "010203")
+  inspect(report16.err[0], content="bitnum: binary16 is 2 bytes, got 3")
 }

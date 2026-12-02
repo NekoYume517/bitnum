@@ -13,6 +13,11 @@
 //
 // Both documents must agree with the tree, and with each other: a stale count in one
 // of them is the failure this file exists to catch.
+//
+// Round 39: the count has a **third** copy in `docs/DEMO.md` §7 — the coverage
+// table's own opening sentence (`N 条测试的覆盖规模`) — and that one was still at
+// 242 while both `Total tests:` blocks in the same file said 244. The second test
+// below reads it with the same derivation, so all three copies move together.
 
 ///|
 /// The test-block count of the tracked source tree, from the package's own view of
@@ -75,5 +80,50 @@ test "docs: the quoted test count equals the number of test blocks in the tree" 
   }
   if demo != actual {
     fail("docs/DEMO.md quotes \{demo} tests, the tree has \{actual}")
+  }
+}
+
+///|
+/// The coverage table's opening sentence quotes the total a **third** way —
+/// `N 条测试的覆盖规模（不是"N 个断言"，是 N 条测试里有几条是穷举）` — and unlike the two
+/// `Total tests:` blocks that one was read by nothing. Round 39 raised the total to
+/// 244, rewrote both blocks, and left this sentence at 242, so `docs/DEMO.md` §7
+/// contradicted itself two paragraphs apart: `$ moon test` said 244 and the very
+/// next paragraph described the scale of 242 tests. Same family as BN-21-2 (a
+/// parenthetical that never added up) and the round-19 count drift: a number in
+/// prose that no reader computes.
+///
+/// The judgement is the same derivation as above — the tree's own `test "` blocks —
+/// applied to the third copy, and the sentence must still be there (a deleted
+/// sentence would otherwise read as "nothing to check").
+test "docs: the coverage table's prose count is the tree's test-block count" {
+  let demo = @fs.read_file_to_string("docs/DEMO.md")
+  let actual = test_block_count() catch { _ => -1 }
+  let mut claimed = -1
+  for line in demo.split("\n") {
+    let l = line.to_owned()
+    if not(l.contains("条测试的覆盖规模")) {
+      continue
+    }
+    // The number is the first run of digits on the line; the parenthetical repeats
+    // it twice more, so only the leading one is read here.
+    let mut digits = ""
+    for ch in l.to_array() {
+      if ch >= '0' && ch <= '9' {
+        digits = digits + ch.to_string()
+      } else if digits != "" {
+        break
+      }
+    }
+    claimed = @strconv.parse_int(digits[:]) catch { _ => -2 }
+    println("docs/DEMO.md coverage prose claims \{claimed} tests")
+  }
+  if claimed == -1 {
+    fail("docs/DEMO.md no longer states the coverage table's test count")
+  }
+  if claimed != actual {
+    fail(
+      "docs/DEMO.md's coverage table says \{claimed} 条测试, the tree has \{actual}; its own `$ moon test` block quotes the other number",
+    )
   }
 }

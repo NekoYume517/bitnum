@@ -74,9 +74,9 @@ test "check value line: sNaN with a payload is spelled the same way" {
 
 ///|
 test "check reports the decimal64 NaN payload value line" {
-  let (out, err, code) = check_report("decimal64", "7C000000000049C5")
-  inspect(code, content="0")
-  inspect(err.length(), content="0")
-  assert_true(out.any(fn(line) { line == "value NaN12345" }))
-  assert_true(out.contains("result: round-trip ok"))
+  let report = check_report("decimal64", "7C000000000049C5")
+  inspect(report.code, content="0")
+  inspect(report.err.length(), content="0")
+  assert_true(report.out.any(fn(line) { line == "value NaN12345" }))
+  assert_true(report.out.contains("result: round-trip ok"))
 }

@@ -34,8 +34,19 @@ test "hex input: an astral-plane character is rejected, not a panic" {
     "🐛", "🐛🐛", "𝔸", "00𝔸𝔸𝔸", "A🐛B", "7E🐛",
   ]
   for text in bad {
-    inspect(parse_hex_bytes(text) is None, content="true")
-    inspect(expect_two_bytes(text, "binary16") is None, content="true")
+    inspect(parse_hex_bytes(text) is HexError(_), content="true")
+    inspect(
+      expect_two_bytes(text, "binary16") is TwoByteError(_),
+      content="true",
+    )
+  }
+  // The rejection is the ordinary one, and it names the offending text — the
+  // sentence `docs/DEMO.md` quotes for `ZZZZ`. Reading it here rather than
+  // re-spelling it is what the round-39 report shape bought.
+  match parse_hex_bytes("7E🐛") {
+    HexError(why) =>
+      inspect(why, content="bitnum: non-hex character in '7E🐛'")
+    HexBytes(_) => inspect("accepted", content="rejected")
   }
   // The command layer turns the rejection into the ordinary data error.
   inspect(cmd_value("binary16", "🐛") catch { _ => -1 }, content="1")
@@ -43,8 +54,8 @@ test "hex input: an astral-plane character is rejected, not a panic" {
   // ASCII hex still parses; the fix must not have broadened the rejection.
   let ok = parse_hex_bytes("7E00")
   match ok {
-    Some(b) => inspect(bytes_to_u16(b).to_int(), content="32256")
-    None => inspect("rejected", content="parsed")
+    HexBytes(b) => inspect(bytes_to_u16(b).to_int(), content="32256")
+    HexError(_) => inspect("rejected", content="parsed")
   }
 }
 
@@ -55,12 +66,12 @@ test "hex input: an astral-plane character is rejected, not a panic" {
 test "hex input: BMP uppercase expansions are not ASCII hex" {
   for text in ["ﬀﬀﬀﬀ", "ßßßß"] {
     match parse_hex_bytes(text) {
-      Some(_) => inspect("accepted", content="rejected")
-      None => inspect("rejected", content="rejected")
+      HexBytes(_) => inspect("accepted", content="rejected")
+      HexError(_) => inspect("rejected", content="rejected")
     }
   }
   match parse_hex_bytes("aAbB") {
-    Some(b) => inspect(bytes_to_u16(b).to_int(), content="43707")
-    None => inspect("rejected", content="parsed")
+    HexBytes(b) => inspect(bytes_to_u16(b).to_int(), content="43707")
+    HexError(_) => inspect("rejected", content="parsed")
   }
 }

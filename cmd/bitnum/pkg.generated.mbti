@@ -12,7 +12,15 @@ type BitsOutcome
 
 type CheckVerdict
 
+type CliReport
+
+type DecHex
+
 type FormatName
+
+type HexParse
+
+type TwoBytes
 
 // Type aliases
 

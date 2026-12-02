@@ -21,6 +21,67 @@ const EXIT_DATA : Int32 = 1
 const EXIT_USAGE : Int32 = 2
 
 ///|
+/// One subcommand's whole result: the lines bound for stdout, the lines bound for
+/// stderr, and the exit code.
+///
+/// The four builders below (`value_report`, `bits_report`, `check_report`,
+/// `table_report`) return this instead of printing, and `emit` is the only place
+/// one of their reports reaches the terminal. (`dispatch` still prints the usage
+/// text itself: one string, built once, with no per-command branch that could
+/// drift from it.) That split is what lets a test assert
+/// the *consequence* — the exact bytes the CLI writes — by calling the product
+/// function. `cmd/bitnum` used to do the opposite: `demo_capture_wbtest.mbt` held
+/// hand-written copies of `cmd_value` / `cmd_check` (`value_report` /
+/// `check_report`), and the copy had already drifted once — its bfloat16 branch
+/// printed `binary16 is 2 bytes, got 3` (BN-mirror, `57ccd3b`). A copy that has to
+/// be kept in step with the thing it copies is a defect waiting for a round to
+/// happen, so the copy is gone.
+struct CliReport {
+  out : Array[String]
+  err : Array[String]
+  code : Int32
+}
+
+///|
+/// A report assembled by a branch that writes several lines (`check`).
+fn report_of(
+  out : Array[String],
+  err : Array[String],
+  code : Int32,
+) -> CliReport {
+  CliReport::{ out, err, code, }
+}
+
+///|
+/// The one-line success report: one stdout line, nothing on stderr.
+fn report_line(line : String) -> CliReport {
+  report_of([line], [], EXIT_OK)
+}
+
+///|
+/// The one-line rejection report. Every rejection in this CLI is a single stderr
+/// line plus an exit code — the shape `printable_text` exists to guarantee — so
+/// the sentence arrives already composed and carries its own `bitnum: ` prefix.
+fn report_error(line : String, code : Int32) -> CliReport {
+  report_of([], [line], code)
+}
+
+///|
+/// Write a report and answer its exit code: stdout lines in order, then stderr
+/// lines in order. Each element is one `println`/`eprintln` call, exactly as the
+/// hand-printed version did, so a multi-line chunk (the usage text) keeps its
+/// bytes.
+fn emit(report : CliReport) -> Int32 raise {
+  for line in report.out {
+    println(line)
+  }
+  for line in report.err {
+    eprintln(line)
+  }
+  report.code
+}
+
+///|
 fn usage_text() -> String {
   let sb = StringBuilder()
   sb.write_string(
@@ -138,7 +199,17 @@ enum FormatName {
 }
 
 ///|
-/// Parse the format name, or report and return None.
+/// The sentence an unrecognised format name earns. One function, because three
+/// report builders (`value` / `bits` / `check`) and `table` all need it and the
+/// wording is part of what `docs/DEMO.md` quotes.
+fn unknown_format_message(name : String) -> String {
+  "bitnum: unknown format '\{@lib.printable_text(name)}' (expected binary16, bfloat16, decimal32, decimal64, decimal128)"
+}
+
+///|
+/// Parse the format name. Pure: an unknown name answers `None` and the caller
+/// turns that into the report it is building, so this function has no opinion
+/// about which stream the sentence belongs on.
 fn check_format(name : String) -> FormatName? {
   match name {
     "binary16" => Some(Binary16Fmt)
@@ -146,24 +217,31 @@ fn check_format(name : String) -> FormatName? {
     "decimal32" => Some(DecimalFmt(@lib.Decimal32))
     "decimal64" => Some(DecimalFmt(@lib.Decimal64))
     "decimal128" => Some(DecimalFmt(@lib.Decimal128))
-    _ => {
-      eprintln(
-        "bitnum: unknown format '\{@lib.printable_text(name)}' (expected binary16, bfloat16, decimal32, decimal64, decimal128)",
-      )
-      None
-    }
+    _ => None
   }
+}
+
+///|
+/// The outcome of reading a hex byte string: the bytes, or the sentence that
+/// rejects them.
+///
+/// The sentence travels as data because the subcommands build their output as data
+/// now (`CliReport`). A helper that printed would force every caller that wants to
+/// see the rejection — including a test — to re-create the wording, which is the
+/// mirror this round removed.
+enum HexParse {
+  HexBytes(Bytes)
+  HexError(String)
 }
 
 ///|
 /// Parse a hex byte string into bytes, rejecting an odd length and a non-hex
 /// character.
-fn parse_hex_bytes(text : String) -> Bytes? {
+fn parse_hex_bytes(text : String) -> HexParse {
   if text.length() % 2 != 0 {
-    eprintln(
+    return HexError(
       "bitnum: hex input must have an even number of digits, got \{text.length()}",
     )
-    return None
   }
   let n = text.length() / 2
   let out = Array::make(n, b'\x00')
@@ -173,13 +251,13 @@ fn parse_hex_bytes(text : String) -> Bytes? {
     let lo = hex_digit(upper, i * 2 + 1)
     match (hi, lo) {
       (Some(h), Some(l)) => out[i] = ((h << 4) | l).to_byte()
-      _ => {
-        eprintln("bitnum: non-hex character in '\{@lib.printable_text(text)}'")
-        return None
-      }
+      _ =>
+        return HexError(
+          "bitnum: non-hex character in '\{@lib.printable_text(text)}'",
+        )
     }
   }
-  Some(Bytes::from_array(out))
+  HexBytes(Bytes::from_array(out))
 }
 
 ///|
@@ -217,44 +295,46 @@ fn bytes_to_u16(b : Bytes) -> UInt16 {
 }
 
 ///|
-/// `bitnum value <format> <hexbytes>`
-fn cmd_value(format_name : String, hex : String) -> Int32 raise {
+/// `bitnum value <format> <hexbytes>` as data: the field breakdown on stdout, or
+/// one rejection line on stderr.
+///
+/// This is the product function, not a description of one: `cmd_value` prints what
+/// it returns, and `cmd/bitnum/demo_replay_wbtest.mbt` compares the same value
+/// against `docs/DEMO.md`. There is no second implementation of the report for a
+/// test to drift from.
+fn value_report(format_name : String, hex : String) -> CliReport {
   let fmt = match check_format(format_name) {
     Some(f) => f
-    None => return EXIT_USAGE
+    None => return report_error(unknown_format_message(format_name), EXIT_USAGE)
   }
   match fmt {
     Binary16Fmt =>
       match expect_two_bytes(hex, "binary16") {
-        Some(bits) => {
-          println(@lib.describe_binary16(bits))
-          EXIT_OK
-        }
-        None => EXIT_DATA
+        TwoBytePattern(bits) => report_line(@lib.describe_binary16(bits))
+        TwoByteError(why) => report_error(why, EXIT_DATA)
       }
     Bfloat16Fmt =>
       match expect_two_bytes(hex, "bfloat16") {
-        Some(bits) => {
-          println(@lib.describe_bfloat16(bits))
-          EXIT_OK
+        TwoBytePattern(bits) => report_line(@lib.describe_bfloat16(bits))
+        TwoByteError(why) => report_error(why, EXIT_DATA)
+      }
+    DecimalFmt(f) =>
+      match parse_decimal_hex(f, hex) {
+        DecWire(raw) => {
+          let text = @lib.describe_decimal(f, raw) catch {
+            e => return report_error("bitnum: \{e.describe()}", EXIT_DATA)
+          }
+          report_line(text)
         }
-        None => EXIT_DATA
+        DecHexError(why) => report_error(why, EXIT_DATA)
       }
-    DecimalFmt(f) => {
-      let raw = match parse_decimal_hex(f, hex) {
-        Some(r) => r
-        None => return EXIT_DATA
-      }
-      let text = @lib.describe_decimal(f, raw) catch {
-        e => {
-          eprintln("bitnum: \{e.describe()}")
-          return EXIT_DATA
-        }
-      }
-      println(text)
-      EXIT_OK
-    }
   }
+}
+
+///|
+/// `bitnum value <format> <hexbytes>` — the report printed.
+fn cmd_value(format_name : String, hex : String) -> Int32 raise {
+  emit(value_report(format_name, hex))
 }
 
 ///|
@@ -266,65 +346,95 @@ fn cmd_value(format_name : String, hex : String) -> Int32 raise {
 /// invite the reader to look for a byte problem that is not there. Translating at
 /// the CLI boundary keeps the library's error honest for its own callers and the
 /// CLI's message honest for its users.
-fn parse_decimal_hex(f : @lib.DecimalFormat, hex : String) -> BigInt? {
-  Some(f.from_hex(hex)) catch {
-    TruncatedInput(needed, got) => {
-      eprintln("bitnum: \{f.name()} is \{needed} hex digits, got \{got}")
-      None
-    }
-    e => {
-      eprintln("bitnum: \{e.describe()}")
-      None
-    }
+fn parse_decimal_hex(f : @lib.DecimalFormat, hex : String) -> DecHex {
+  let raw = f.from_hex(hex) catch {
+    TruncatedInput(needed, got) =>
+      return DecHexError(
+        "bitnum: \{f.name()} is \{needed} hex digits, got \{got}",
+      )
+    e => return DecHexError("bitnum: \{e.describe()}")
   }
+  DecWire(raw)
+}
+
+///|
+/// The outcome of reading a decimal wire pattern: the bits, or the sentence.
+enum DecHex {
+  DecWire(BigInt)
+  DecHexError(String)
+}
+
+///|
+/// The outcome of reading exactly two hex bytes into a 16-bit pattern.
+enum TwoBytes {
+  TwoBytePattern(UInt16)
+  TwoByteError(String)
 }
 
 ///|
 /// Decode two bytes of hex, reporting a length mismatch in the format's own terms.
-fn expect_two_bytes(hex : String, format_name : String) -> UInt16? {
+fn expect_two_bytes(hex : String, format_name : String) -> TwoBytes {
   match parse_hex_bytes(hex) {
-    Some(b) =>
+    HexBytes(b) =>
       if b.length() != 2 {
-        eprintln("bitnum: \{format_name} is 2 bytes, got \{b.length()}")
-        None
+        TwoByteError("bitnum: \{format_name} is 2 bytes, got \{b.length()}")
       } else {
-        Some(bytes_to_u16(b))
+        TwoBytePattern(bytes_to_u16(b))
       }
-    None => None
+    HexError(why) => TwoByteError(why)
   }
 }
 
 ///|
-/// `bitnum bits <format> <value>`
+/// `bitnum bits <format> <value>` as data: the hex on stdout and, when the
+/// conversion was lossy, the note on stderr.
 ///
 /// For the binary formats the input is a decimal number converted in the format's
 /// own rounding (nearest, ties to even) — the only sensible reading of "human
 /// expression" for a float. A rounded result is reported on stderr so a piped
 /// stdout stays clean.
-fn cmd_bits(format_name : String, text : String) -> Int32 raise {
+fn bits_report(format_name : String, text : String) -> CliReport {
   let fmt = match check_format(format_name) {
     Some(f) => f
-    None => return EXIT_USAGE
+    None => return report_error(unknown_format_message(format_name), EXIT_USAGE)
   }
   match fmt {
-    Binary16Fmt => report_bits_outcome(binary16_bits(text))
-    Bfloat16Fmt => report_bits_outcome(bfloat16_bits(text))
+    Binary16Fmt => bits_outcome_report(binary16_bits(text))
+    Bfloat16Fmt => bits_outcome_report(bfloat16_bits(text))
     DecimalFmt(f) => {
       let value = @lib.parse_decimal(text) catch {
-        e => {
-          eprintln("bitnum: \{e.describe()}")
-          return EXIT_DATA
-        }
+        e => return report_error("bitnum: \{e.describe()}", EXIT_DATA)
       }
       let bytes = f.encode_bytes(value) catch {
-        e => {
-          eprintln("bitnum: \{e.describe()}")
-          return EXIT_DATA
-        }
+        e => return report_error("bitnum: \{e.describe()}", EXIT_DATA)
       }
-      println(hex_of_bytes(bytes))
-      EXIT_OK
+      report_line(hex_of_bytes(bytes))
     }
+  }
+}
+
+///|
+/// `bitnum bits <format> <value>` — the report printed.
+fn cmd_bits(format_name : String, text : String) -> Int32 raise {
+  emit(bits_report(format_name, text))
+}
+
+///|
+/// A conversion outcome as the report the CLI writes: the hex on stdout, the note
+/// (when there is one) on stderr, and an exit code from what actually happened.
+///
+/// The note is gated on `note_enabled` here rather than at the printer, because it
+/// is the note — not a rejection — that must not land in stdout on a backend with
+/// no separate stderr.
+fn bits_outcome_report(outcome : BitsOutcome) -> CliReport {
+  match outcome {
+    BitsHex(hex, note) =>
+      if note != "" && note_enabled.val {
+        report_of([hex], ["bitnum: note: \{note}"], EXIT_OK)
+      } else {
+        report_line(hex)
+      }
+    BitsRejected(reason) => report_error(reason, EXIT_DATA)
   }
 }
 
@@ -628,25 +738,6 @@ fn should_emit_note(has_stderr : Bool) -> Bool {
 let note_enabled : Ref[Bool] = { val: true, }
 
 ///|
-/// Print a `bits` outcome: the hex to stdout, the note to stderr, and the exit
-/// code from what actually happened.
-fn report_bits_outcome(outcome : BitsOutcome) -> Int32 raise {
-  match outcome {
-    BitsHex(hex, note) => {
-      println(hex)
-      if note != "" && note_enabled.val {
-        eprintln("bitnum: note: \{note}")
-      }
-      EXIT_OK
-    }
-    BitsRejected(reason) => {
-      eprintln(reason)
-      EXIT_DATA
-    }
-  }
-}
-
-///|
 /// Format a word as big-endian hex bytes, zero-padded to `width`.
 fn word_to_bytes(word : UInt32, width : Int32) -> Bytes {
   let out = Array::make(width, b'\x00')
@@ -688,24 +779,26 @@ fn hex16(bits : UInt16) -> String {
 }
 
 ///|
-/// `bitnum table <format>` — the boundary value table.
+/// `bitnum table <format>` as data: the boundary table on stdout.
 ///
 /// Every row is produced by encoding a decoded value, so the table documents what
 /// the format can represent. The note column is prose; the value column is the
 /// standard's own to-scientific-string form.
-fn cmd_table(format_name : String) -> Int32 raise {
+fn table_report(format_name : String) -> CliReport {
   let fmt = match check_format(format_name) {
     Some(f) => f
-    None => return EXIT_USAGE
+    None => return report_error(unknown_format_message(format_name), EXIT_USAGE)
   }
   let text = table_text(fmt) catch {
-    e => {
-      eprintln("bitnum: \{e.describe()}")
-      return EXIT_DATA
-    }
+    e => return report_error("bitnum: \{e.describe()}", EXIT_DATA)
   }
-  println(text)
-  EXIT_OK
+  report_line(text)
+}
+
+///|
+/// `bitnum table <format>` — the report printed.
+fn cmd_table(format_name : String) -> Int32 raise {
+  emit(table_report(format_name))
 }
 
 ///|
@@ -939,7 +1032,7 @@ fn max_coefficient(f : @lib.DecimalFormat) -> BigInt {
 }
 
 ///|
-/// `bitnum check <format> <hexbytes>`
+/// `bitnum check <format> <hexbytes>` as data.
 ///
 /// Round-trip: decode the bytes, re-encode the value, compare byte for byte. Exit 1
 /// when it does not hold. Two legal inputs fail this comparison for reasons that
@@ -952,85 +1045,106 @@ fn max_coefficient(f : @lib.DecimalFormat) -> BigInt {
 /// Both keep exit 1: the check's contract is byte identity, and neither input is
 /// byte-identical to what the encoder emits. What changes is that the output says
 /// *which* bits were lost and why, so the failure cannot be read as a codec bug.
-fn cmd_check(format_name : String, hex : String) -> Int32 raise {
+fn check_report(format_name : String, hex : String) -> CliReport {
   let fmt = match check_format(format_name) {
     Some(f) => f
-    None => return EXIT_USAGE
+    None => return report_error(unknown_format_message(format_name), EXIT_USAGE)
   }
   match fmt {
     Binary16Fmt =>
       match expect_two_bytes(hex, "binary16") {
-        Some(bits) => {
+        TwoBytePattern(bits) => {
           let back = @lib.Binary16::decode(bits).encode()
-          report_bits_check(hex16(bits), hex16(back), bits == back)
+          bits_check_report(hex16(bits), hex16(back), bits == back)
         }
-        None => EXIT_DATA
+        TwoByteError(why) => report_error(why, EXIT_DATA)
       }
     Bfloat16Fmt =>
       match expect_two_bytes(hex, "bfloat16") {
-        Some(bits) => {
+        TwoBytePattern(bits) => {
           let back = @lib.BFloat16::decode(bits).encode()
-          report_bits_check(hex16(bits), hex16(back), bits == back)
+          bits_check_report(hex16(bits), hex16(back), bits == back)
         }
-        None => EXIT_DATA
+        TwoByteError(why) => report_error(why, EXIT_DATA)
       }
     DecimalFmt(f) => {
       let raw = match parse_decimal_hex(f, hex) {
-        Some(r) => r
-        None => return EXIT_DATA
+        DecWire(r) => r
+        DecHexError(why) => return report_error(why, EXIT_DATA)
       }
       let decoded = f.decode_raw(raw) catch {
-        e => {
-          eprintln("bitnum: \{e.describe()}")
-          return EXIT_DATA
-        }
+        e => return report_error("bitnum: \{e.describe()}", EXIT_DATA)
       }
       if decoded.redundant_groups > 0 {
-        println("in    \{f.to_hex(raw)}")
-        println(
-          "out   (no canonical bytes: \{decoded.redundant_groups} non-canonical DPD group(s))",
+        return report_of(
+          [
+            "in    \{f.to_hex(raw)}",
+            "out   (no canonical bytes: \{decoded.redundant_groups} non-canonical DPD group(s))",
+            "value \{decimal_value_text(f, decoded.value)}",
+            REDUNDANT_VERDICT,
+          ],
+          [],
+          EXIT_DATA,
         )
-        println("value \{decimal_value_text(f, decoded.value)}")
-        println(
-          "result: non-canonical input accepted — the encoder never emits redundant DPD codes, so this pattern has no canonical form (PLAN.md §4.4)",
-        )
-        return EXIT_DATA
       }
       let back = f.encode_raw(decoded.value) catch {
-        e => {
-          eprintln("bitnum: \{e.describe()}")
-          return EXIT_DATA
-        }
+        e => return report_error("bitnum: \{e.describe()}", EXIT_DATA)
       }
       let same = back.compare(raw) == 0
       match classify_decimal_check(decoded, same) {
         CheckRoundTrip =>
-          if decoded.value.kind.label() == "nan" ||
-            decoded.value.kind.label() == "signaling-nan" {
-            println("in    \{f.to_hex(raw)}")
-            println("out   \{f.to_hex(back)}")
-            println("value \{decimal_value_text(f, decoded.value)}")
-            println("result: round-trip ok")
-            EXIT_OK
+          // A NaN's payload is part of the pattern that just round-tripped, so the
+          // value line is what says *which* payload survived; every other datum is
+          // fully described by the two hex lines.
+          if decoded.value.is_nan() {
+            report_of(
+              [
+                "in    \{f.to_hex(raw)}",
+                "out   \{f.to_hex(back)}",
+                "value \{decimal_value_text(f, decoded.value)}",
+                "result: round-trip ok",
+              ],
+              [],
+              EXIT_OK,
+            )
           } else {
-            report_bits_check(f.to_hex(raw), f.to_hex(back), true)
+            bits_check_report(f.to_hex(raw), f.to_hex(back), true)
           }
-        CheckInfinityPadding => {
-          println("in    \{f.to_hex(raw)}")
-          println("out   \{f.to_hex(back)}")
-          println("value \{decimal_value_text(f, decoded.value)}")
-          println(
-            "result: infinity family — the bits below the combination field carry no value for Infinity, so the encoder writes only the canonical `11110` plus a zeroed exponent continuation; the value round-trips, those padding bits do not (PLAN.md §1.1, API.md §6)",
+        CheckInfinityPadding =>
+          report_of(
+            [
+              "in    \{f.to_hex(raw)}",
+              "out   \{f.to_hex(back)}",
+              "value \{decimal_value_text(f, decoded.value)}",
+              INFINITY_PADDING_VERDICT,
+            ],
+            [],
+            // Byte identity still fails, so the exit code stays 1: a scripted
+            // caller that treats non-zero as "not byte-identical" keeps working.
+            EXIT_DATA,
           )
-          // Byte identity still fails, so the exit code stays 1: a scripted
-          // caller that treats non-zero as "not byte-identical" keeps working.
-          EXIT_DATA
-        }
-        CheckMismatch => report_bits_check(f.to_hex(raw), f.to_hex(back), false)
+        CheckMismatch => bits_check_report(f.to_hex(raw), f.to_hex(back), false)
       }
     }
   }
 }
+
+///|
+/// `bitnum check <format> <hexbytes>` — the report printed.
+fn cmd_check(format_name : String, hex : String) -> Int32 raise {
+  emit(check_report(format_name, hex))
+}
+
+///|
+/// The verdict line for a non-canonical DPD input. A constant rather than a
+/// literal inside the branch, because it is quoted verbatim by
+/// `docs/DEMO.md`'s replay and by `api_replay_wbtest.mbt`'s line-set assertions —
+/// one string, one source.
+const REDUNDANT_VERDICT : String = "result: non-canonical input accepted — the encoder never emits redundant DPD codes, so this pattern has no canonical form (PLAN.md §4.4)"
+
+///|
+/// The verdict line for the Infinity family, same reasoning as `REDUNDANT_VERDICT`.
+const INFINITY_PADDING_VERDICT : String = "result: infinity family — the bits below the combination field carry no value for Infinity, so the encoder writes only the canonical `11110` plus a zeroed exponent continuation; the value round-trips, those padding bits do not (PLAN.md §1.1, API.md §6)"
 
 ///|
 /// Which conclusion a decimal `check` run reaches.
@@ -1105,18 +1219,19 @@ fn decimal_value_text(f : @lib.DecimalFormat, value : @lib.Decimal) -> String {
 }
 
 ///|
-fn report_bits_check(
+/// The two hex lines of a binary (or byte-identical decimal) `check`, plus its
+/// verdict. Built as one report so `check` has a single exit path per shape.
+fn bits_check_report(
   input_hex : String,
   output_hex : String,
   same : Bool,
-) -> Int32 {
-  println("in    \{input_hex}")
-  println("out   \{output_hex}")
+) -> CliReport {
+  let out : Array[String] = ["in    \{input_hex}", "out   \{output_hex}"]
   if same {
-    println("result: round-trip ok")
-    EXIT_OK
+    out.push("result: round-trip ok")
+    report_of(out, [], EXIT_OK)
   } else {
-    println("result: MISMATCH")
-    EXIT_DATA
+    out.push("result: MISMATCH")
+    report_of(out, [], EXIT_DATA)
   }
 }

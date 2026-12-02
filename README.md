@@ -319,7 +319,7 @@ pub(all) struct FloatConversion {
 
 ```
 $ moon test
-Total tests: 244, passed: 244, failed: 0.
+Total tests: 246, passed: 246, failed: 0.
 ```
 
 ## 证据

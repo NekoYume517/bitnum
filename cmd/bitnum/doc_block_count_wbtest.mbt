@@ -123,15 +123,15 @@ test "demo: every `bitnum` block in the documents is accounted for by a replay t
 
 ///|
 test "demo: the `bits` rejection assertion counts are the three files' own" {
-  // The row says 40 assertions split 26 + 10 + 4 across three files, in 7 test
+  // The row says 42 assertions split 26 + 12 + 4 across three files, in 7 test
   // blocks. Every one of those four numbers is read off the source here.
   let lexical = count_inspects("cmd/bitnum/lexical_wbtest.mbt")
   let hex_input = count_inspects("cmd/bitnum/hex_input_wbtest.mbt")
   let surrogate = count_inspects("cmd/bitnum/parse_surrogate_wbtest.mbt")
   inspect(lexical, content="26")
-  inspect(hex_input, content="10")
+  inspect(hex_input, content="12")
   inspect(surrogate, content="4")
-  inspect(lexical + hex_input + surrogate, content="40")
+  inspect(lexical + hex_input + surrogate, content="42")
   let blocks = count_test_blocks("cmd/bitnum/lexical_wbtest.mbt") +
     count_test_blocks("cmd/bitnum/hex_input_wbtest.mbt") +
     count_test_blocks("cmd/bitnum/parse_surrogate_wbtest.mbt")
@@ -159,6 +159,103 @@ test "demo: the coverage table does not still quote the retired 9-assertion figu
     }
   }
   inspect(prose_uses_9, content="0")
+}
+
+///|
+/// The number that follows `key` among a line's space-separated tokens, or -1.
+///
+/// The `python` blocks are written as aligned columns (`exact= 123`, `fail=  0`),
+/// so the token after the key can be empty; the scan skips blanks rather than
+/// assuming one space.
+fn number_after(tokens : Array[StringView], key : StringView) -> Int32 {
+  let mut i = 0
+  while i < tokens.length() {
+    if tokens[i] == key {
+      let mut j = i + 1
+      while j < tokens.length() && tokens[j].to_owned() == "" {
+        j = j + 1
+      }
+      if j < tokens.length() {
+        return @strconv.parse_int(tokens[j]) catch { _ => -1 }
+      }
+      return -1
+    }
+    i = i + 1
+  }
+  -1
+}
+
+///|
+/// Data rows of a vector TSV: everything after the header line.
+fn vector_rows(path : String) -> Int32 raise {
+  let text = @fs.read_file_to_string(path)
+  let mut n = 0
+  let mut first = true
+  for line in text.split("\n") {
+    let l = line.to_owned().trim().to_owned()
+    if first {
+      first = false
+      continue
+    }
+    if l.length() > 0 {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///|
+/// The two `$ python scripts/*.py` blocks of `docs/DEMO.md` are the only quoted
+/// output this suite cannot replay: running a Python interpreter from inside
+/// `moon test` is not something these tests do (the same reason `moon check` /
+/// `moon test` / `moon fmt` blocks are excluded above).
+///
+/// What *can* be checked is what those blocks claim about the artifacts in the
+/// tree, and that is the part a reader would quote: the decimal block reports
+/// `exact=` / `noncanonical=` / `fail=` per format, which must add up to the row
+/// count of `examples/vectors-decimal.tsv` and to the 496/72 split the replay test
+/// asserts; the binary block reports how many rows the generator wrote. Both are
+/// cross-checked against the files here, so a regenerated table with a stale
+/// transcript fails even though the generator itself never runs.
+test "demo: the `python` blocks' numbers are the vector files' own" {
+  let demo = @fs.read_file_to_string("docs/DEMO.md")
+  let mut exact = 0
+  let mut noncanonical = 0
+  let mut fail = 0
+  let mut formats = 0
+  for line in demo.split("\n") {
+    let l = line.to_owned()
+    if not(l.contains("decTest")) || not(l.contains("exact=")) {
+      continue
+    }
+    formats = formats + 1
+    let tokens = l.split(" ").collect()
+    exact = exact + number_after(tokens, "exact=")
+    noncanonical = noncanonical + number_after(tokens, "noncanonical=")
+    fail = fail + number_after(tokens, "fail=")
+  }
+  // Three formats, one line each — otherwise this proves nothing about the block.
+  inspect(formats, content="3")
+  inspect(fail, content="0")
+  inspect(noncanonical, content="72")
+  inspect(exact, content="496")
+  inspect(exact + noncanonical, content="568")
+  // And the totals are the file's own row counts, not the transcript's word.
+  inspect(vector_rows("examples/vectors-decimal.tsv"), content="568")
+  inspect(vector_rows("examples/vectors-binary16.tsv"), content="990")
+  // The binary block names that count, so a regenerated table cannot leave it behind.
+  let mut claimed_rows = -1
+  for line in demo.split("\n") {
+    let l = line.to_owned()
+    if l.contains("vectors-binary16.tsv") && l.contains("rows") {
+      let tokens = l.split("(").collect()
+      if tokens.length() > 1 {
+        let tail = tokens[1].split(" ").collect()
+        claimed_rows = @strconv.parse_int(tail[0]) catch { _ => -2 }
+      }
+    }
+  }
+  inspect(claimed_rows, content="990")
 }
 
 ///|

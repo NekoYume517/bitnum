@@ -24,12 +24,17 @@
 /// and hides a raise behind `-1` is a shape defect, whatever it currently
 /// returns.
 ///
-/// This test reads the tree, so it stays honest as the files grow.
+/// This test reads the tree, so it stays honest as the files grow — and the list
+/// below is the tree's list, not a memory of one: `demo_capture_wbtest.mbt` was
+/// removed in round 39 (its reports became the product's `CliReport` builders), and
+/// a name that no longer exists reads as an empty file and is skipped, which would
+/// quietly shrink this sweep.
 test "no assertion pairs a zero expectation with the -1 sentinel" {
   let files = [
     "cmd/bitnum/main_wbtest.mbt", "cmd/bitnum/bfloat16_note_wbtest.mbt", "cmd/bitnum/underflow_note_wbtest.mbt",
     "cmd/bitnum/help_wbtest.mbt", "cmd/bitnum/table_wbtest.mbt", "cmd/bitnum/check_verdict_wbtest.mbt",
-    "cmd/bitnum/hex_input_wbtest.mbt", "cmd/bitnum/parse_surrogate_wbtest.mbt", "cmd/bitnum/demo_capture_wbtest.mbt",
+    "cmd/bitnum/hex_input_wbtest.mbt", "cmd/bitnum/parse_surrogate_wbtest.mbt", "cmd/bitnum/api_replay_wbtest.mbt",
+    "cmd/bitnum/demo_replay_wbtest.mbt",
   ]
   let offenders : Array[String] = []
   let mut sentinel_sites = 0
