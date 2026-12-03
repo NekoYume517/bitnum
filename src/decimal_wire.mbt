@@ -324,8 +324,26 @@ pub fn DecimalFormat::decode_raw(
       "a negative wire pattern (wire bits are non-negative)",
     )
   }
-  let negative = big_slice(raw, width - 1, 1).compare_int(1) == 0
-  let comb = big_slice(raw, width - 6, 5).to_int()
+  // Past the two gates the pattern provably fits the format, so the field
+  // arithmetic runs in a 128-bit word pair instead of eleven `big_slice` calls.
+  self.decode_word(wire_from_bigint(raw))
+}
+
+///|
+/// Decode a pattern already proven to be inside the format's width.
+///
+/// The public entry point's two gates (too wide, negative) are the only things this
+/// does not repeat; every field read below is the same expression as before,
+/// spelled on a word pair. `wire_slice`'s `offset` is `width - 6`, `width - 7` and
+/// `coef_cont_bits()` — all non-negative because the narrowest format is 32 bits
+/// wide — so no read here can leave the pair.
+fn DecimalFormat::decode_word(
+  self : DecimalFormat,
+  w : Wire128,
+) -> DecodedDecimal raise BitnumError {
+  let width = self.bits()
+  let negative = wire_slice(w, width - 1, 1) == 1UL
+  let comb = wire_slice(w, width - 6, 5).to_int()
 
   if comb == 0x1E {
     return DecodedDecimal::{
@@ -335,8 +353,8 @@ pub fn DecimalFormat::decode_raw(
   }
   if comb == 0x1F {
     // Signaling flag sits immediately below the combination field; 0 = quiet.
-    let signaling = big_slice(raw, width - 7, 1).compare_int(1) == 0
-    let payload = big_slice(raw, 0, width - 7)
+    let signaling = wire_slice(w, width - 7, 1) == 1UL
+    let payload = wire_to_bigint(wire_slice_word(w, 0, width - 7))
     let kind = if signaling { DSignalingNan } else { DNan }
     return DecodedDecimal::{
       value: Decimal::{ negative, coefficient: payload, exponent: 0, kind, },
@@ -349,24 +367,34 @@ pub fn DecimalFormat::decode_raw(
   } else {
     (comb & 0b111, comb >> 3)
   }
-  let exp_cont = big_slice(raw, self.coef_cont_bits(), self.exp_cont_bits()).to_int()
+  let exp_cont = wire_slice(w, self.coef_cont_bits(), self.exp_cont_bits()).to_int()
   let biased = (exp_top << self.exp_cont_bits()) | exp_cont
   let exponent = biased - self.bias()
 
   let groups = (self.digits() - 1) / 3
-  let coef_sb = StringBuilder()
-  coef_sb.write_string(msd.to_string())
+  // The coefficient is assembled as text and parsed once.
+  //
+  // The obvious alternative — accumulate the digits as a number in the word pair,
+  // which `10^34 < 2^113` makes possible — was measured and is **slower** here:
+  // 100k `decimal128` decodes took 1.10 s through the pair against 0.85 s through
+  // `BigInt::from_string` (in-process A/B, wasm). Three `wire_mul10_add` calls per
+  // group, each returning a two-word struct, cost more than the one string build
+  // and one `from_string` they replace. The pair earns its keep on the *field*
+  // reads, where it replaces eleven `big_slice` allocations; it does not earn it on
+  // a per-digit recurrence.
+  let coef_sb = StringBuilder::new(capacity=self.digits())
+  coef_sb.write_char(('0'.to_int() + msd).unsafe_to_char())
   let mut redundant = 0
   for gi in 0..<groups {
     let shift = (groups - 1 - gi) * 10
-    let code = big_slice(raw, shift, 10).to_int()
+    let code = wire_slice(w, shift, 10).to_int()
     let (d1, d2, d3, is_redundant) = dpd_decode3_checked(code)
     if is_redundant {
       redundant = redundant + 1
     }
-    coef_sb.write_string(d1.to_string())
-    coef_sb.write_string(d2.to_string())
-    coef_sb.write_string(d3.to_string())
+    coef_sb.write_char(('0'.to_int() + d1).unsafe_to_char())
+    coef_sb.write_char(('0'.to_int() + d2).unsafe_to_char())
+    coef_sb.write_char(('0'.to_int() + d3).unsafe_to_char())
   }
   let coefficient = BigInt::from_string(coef_sb.to_string(), radix=10)
   DecodedDecimal::{
@@ -388,13 +416,35 @@ pub fn DecimalFormat::encode_raw(
   self : DecimalFormat,
   value : Decimal,
 ) -> BigInt raise BitnumError {
+  wire_to_bigint(self.encode_word(value))
+}
+
+///|
+/// The encoder's body, returning the pattern as a word pair.
+///
+/// `encode_raw` is this plus one conversion, and `encode_bytes` is this plus a
+/// byte packing — so the pattern is assembled exactly once, in the container the
+/// fields actually live in, and neither entry point round-trips it through
+/// `BigInt` on the way out. Measured on `bits decimal64` over 1M literals: the
+/// `BigInt` round trip was 0.7 µs of a 3.2 µs encode.
+///
+/// Every gate and every rejection lives here, unchanged: this is the same function
+/// `encode_raw` used to be, with the four `match` arms building pairs instead of
+/// `BigInt`s. The field ranges are disjoint by construction (`comb` at
+/// `width - 6`, the exponent continuation below it, the DPD groups at the bottom),
+/// so OR-ing is the addition the `BigInt` spelling performed and no carry can
+/// cross a field.
+fn DecimalFormat::encode_word(
+  self : DecimalFormat,
+  value : Decimal,
+) -> Wire128 raise BitnumError {
   let width = self.bits()
-  let sign_bit = if value.negative {
-    BigInt::from_int(1) << (width - 1)
-  } else {
-    BigInt::from_int(0)
-  }
   let comb_shift = width - 6
+  let sign_word = if value.negative {
+    wire_shl(wire_from_u64(1UL), width - 1)
+  } else {
+    wire_zero()
+  }
 
   // One gate for all four kinds, before any wire shape is written: see
   // `check_datum`. A per-branch guard is what let the finite branch trust a
@@ -402,16 +452,20 @@ pub fn DecimalFormat::encode_raw(
   self.check_datum(value)
 
   match value.kind {
-    DInfinity => sign_bit + (BigInt::from_int(0x1E) << comb_shift)
+    DInfinity => wire_or(sign_word, wire_shl(wire_from_u64(0x1EUL), comb_shift))
     DNan =>
-      sign_bit + (BigInt::from_int(0x1F) << comb_shift) + value.coefficient
-    DSignalingNan => {
-      let signal_bit = BigInt::from_int(1) << (width - 7)
-      sign_bit +
-      (BigInt::from_int(0x1F) << comb_shift) +
-      signal_bit +
-      value.coefficient
-    }
+      wire_or(
+        wire_or(sign_word, wire_shl(wire_from_u64(0x1FUL), comb_shift)),
+        wire_from_bigint(value.coefficient),
+      )
+    DSignalingNan =>
+      wire_or(
+        wire_or(
+          wire_or(sign_word, wire_shl(wire_from_u64(0x1FUL), comb_shift)),
+          wire_shl(wire_from_u64(1UL), width - 7),
+        ),
+        wire_from_bigint(value.coefficient),
+      )
     DFinite => {
       // `exponent + bias` is computed in `Int64`: a legal `Int32` exponent can
       // still push the biased value past `Int32` (`1e2147483647` wants
@@ -419,11 +473,11 @@ pub fn DecimalFormat::encode_raw(
       // number (BN-B3).
       let biased = value.exponent.to_int64() + self.bias().to_int64()
       self.check_biased(biased)
-      // A datum's maximum exponent depends on its digit count, and zero is no
-      // exception (it counts as one digit). Without this check `exp_top` can reach
-      // 3, which the `00/01/10` combination forms cannot express — see
-      // `max_exponent_for`. Rejecting here is what keeps the encoder from writing a
-      // pattern that decodes to a completely different number.
+      // The coefficient's decimal digits, built once. `nd` and the padded text are
+      // two views of this one string: the count was previously obtained by
+      // `max_exponent_for` → `digit_count_big` → a *second* `to_string(radix=10)`
+      // of the same coefficient, so every encode paid for two decimal expansions
+      // of a number it was about to expand anyway.
       let digits_text = if value.coefficient.is_zero() {
         ""
       } else {
@@ -441,7 +495,14 @@ pub fn DecimalFormat::encode_raw(
       if nd > cap {
         raise CoefficientTooLarge(nd, cap)
       }
-      let exp_limit = self.max_exponent_for(value.coefficient)
+      // The same ceiling `max_exponent_for` computes, from the digit count already
+      // in hand instead of re-deriving it from the coefficient.
+      let by_adjusted = self.emax() - (nd - 1)
+      let exp_limit = if by_adjusted < self.emax_top() {
+        by_adjusted
+      } else {
+        self.emax_top()
+      }
       if value.exponent > exp_limit {
         // The value being reported is the *true* exponent and the bounds are true
         // exponents too, so this must not reuse the biased wording (BN-B5).
@@ -453,22 +514,32 @@ pub fn DecimalFormat::encode_raw(
       }
       let exp_top = (biased >> self.exp_cont_bits()).to_int()
       let exp_low = (biased & ((1L << self.exp_cont_bits()) - 1L)).to_int()
-      let exp_field = BigInt::from_int(exp_low) << self.coef_cont_bits()
+      let body = wire_shl(
+        wire_from_u64(exp_low.to_uint64()),
+        self.coef_cont_bits(),
+      )
       if value.coefficient.is_zero() {
         // Zero's leading digit is 0, so the combination is `exp_top << 3` — legal
         // because the check above bounds `exp_top` at 2.
         let comb = exp_top << 3
-        sign_bit + (BigInt::from_int(comb) << comb_shift) + exp_field
+        wire_or(
+          wire_or(
+            sign_word,
+            wire_shl(wire_from_u64(comb.to_uint64()), comb_shift),
+          ),
+          body,
+        )
       } else {
-        // Left-pad to `cap` digits. The padding is *leading*, which is what the
-        // format has room for: trailing zeros belong to the exponent, and adding
-        // them would change the triple rather than widen the container.
-        let padded = String::make(cap - nd, '0') + digits_text
+        // Left-pad to `cap` digits — as a *field offset*, not a new string. The
+        // padding is *leading*, which is what the format has room for: trailing
+        // zeros belong to the exponent, and adding them would change the triple
+        // rather than widen the container.
+        let pad = cap - nd
         // The leading digit is only meaningful because the coefficient has *no*
         // more than `cap` digits, and less is allowed: a short coefficient is
         // simply a value whose leading digits are zero, which is exactly what the
-        // zero padding says. Trailing zeros, by contrast, are the exponent's job.
-        let msd = digit_at(padded, 0)
+        // padding says. Trailing zeros, by contrast, are the exponent's job.
+        let msd = padded_digit(digits_text, pad, 0)
         // `exp_top == 3` is unreachable for any legal datum — `max_exponent_for`
         // already rejected it above, for zero and for non-zero coefficients alike —
         // so the `11` branch below only ever runs with `exp_top` in `0..2`. There
@@ -479,11 +550,13 @@ pub fn DecimalFormat::encode_raw(
         } else {
           (0b11 << 3) | (exp_top << 1) | (msd - 8)
         }
-        let coef_cont = self.encode_dpd_groups(padded)
-        sign_bit +
-        (BigInt::from_int(comb) << comb_shift) +
-        exp_field +
-        coef_cont
+        // The combination field is the one that reaches above bit 63 (for
+        // decimal128 it starts at bit 122), so it is shifted as a pair. Doing it
+        // through `to_uint64()` instead truncated it to zero, which is how a
+        // `-0E-6176` came back as `+0E-6176` during the rewrite.
+        let head = wire_shl(wire_from_u64(comb.to_uint64()), comb_shift)
+        let tail = self.encode_dpd_groups_word(digits_text, pad)
+        wire_or(wire_or(sign_word, head), wire_or(body, tail))
       }
     }
   }
@@ -536,30 +609,72 @@ fn DecimalFormat::check_datum(
 }
 
 ///|
-/// Encode the `digits - 1` trailing digits into the coefficient continuation.
-fn DecimalFormat::encode_dpd_groups(
+/// Encode the `digits - 1` trailing digits into the coefficient continuation, as a
+/// word pair.
+///
+/// The groups are laid down most significant first, so each step shifts the
+/// accumulator left by ten and ORs in one code — the same `(acc << 10) + code`
+/// recurrence the `BigInt` version used, with the addition replaced by an OR: the
+/// incoming code is ten bits wide and the accumulator's low ten bits are zero after
+/// the shift, so no carry can propagate and the two spellings are the same number.
+///
+/// **Two `UInt64` locals, not a `Wire128` accumulator.** The struct spelling
+/// returns a fresh two-word value from every shift and every OR, and this loop is
+/// eleven iterations of both — the same mistake that made a digit-parsing rewrite
+/// 4.6× slower than the `BigInt` code it replaced. Written with locals the loop is
+/// shifts and ORs on registers.
+///
+/// `pad` is how many leading zeros the field holds: the digits are read from
+/// `digits_text` at `i - pad`, and the first `pad` positions read as the digit zero.
+/// That is what the caller's `String::make(cap - nd, '0') + digits_text` used to
+/// spell by building the padded string — one `String` allocation per encode for a
+/// value that is usually already full width and needs no padding at all.
+fn DecimalFormat::encode_dpd_groups_word(
   self : DecimalFormat,
   digits_text : String,
-) -> BigInt {
+  pad : Int32,
+) -> Wire128 {
   let groups = (self.digits() - 1) / 3
-  let mut acc = BigInt::from_int(0)
+  let mut hi = 0UL
+  let mut lo = 0UL
   for gi in 0..<groups {
     let start = 1 + gi * 3
     let code = dpd_encode3(
-      digit_at(digits_text, start),
-      digit_at(digits_text, start + 1),
-      digit_at(digits_text, start + 2),
-    )
-    acc = (acc << 10) + BigInt::from_int(code)
+        padded_digit(digits_text, pad, start),
+        padded_digit(digits_text, pad, start + 1),
+        padded_digit(digits_text, pad, start + 2),
+      )
+      .to_uint()
+      .to_uint64()
+    // `(hi:lo) << 10`, then OR the code into the vacated low bits.
+    hi = (hi << 10) | (lo >> 54)
+    lo = (lo << 10) | code
   }
-  acc
+  { hi, lo, }
+}
+
+///|
+/// The digit at field position `i` of a coefficient left-padded to full width with
+/// `pad` zeros.
+fn padded_digit(text : String, pad : Int32, i : Int32) -> Int32 {
+  if i < pad {
+    0
+  } else {
+    digit_at(text, i - pad)
+  }
 }
 
 ///|
 /// The decimal value of the ASCII digit at `i`. Callers guarantee the character is
 /// a digit.
+///
+/// `code_unit_at` rather than `get_char`: the text is a `String::make`-padded run of
+/// ASCII digits this function itself built, so there is no surrogate pair to
+/// resolve and `get_char` would run that test on every one of up to 34 digits. The
+/// code unit of an ASCII digit is the digit, which is the whole reason the padding
+/// and the digit run are ASCII.
 fn digit_at(text : String, i : Int32) -> Int32 {
-  text.get_char(i).unwrap().to_int() - '0'.to_int()
+  text.code_unit_at(i).to_int() - '0'.to_int()
 }
 
 ///|
@@ -596,11 +711,17 @@ pub fn DecimalFormat::encode_bytes(
   self : DecimalFormat,
   value : Decimal,
 ) -> Bytes raise BitnumError {
-  let raw = self.encode_raw(value)
+  let w = self.encode_word(value)
   let nbytes = self.byte_width()
   // `BigInt::to_octets` emits most-significant byte first, which is already the
-  // wire order (checked against dectest: `A2300000000003D0` starts with 0xA2).
-  raw.to_octets(length=nbytes)
+  // wire order (checked against dectest: `A2300000000003D0` starts with 0xA2), and
+  // it is still what produces the bytes — but from the pair directly, so the
+  // pattern is never converted to a `BigInt` just to be converted back.
+  if w.hi == 0UL {
+    BigInt::from_uint64(w.lo).to_octets(length=nbytes)
+  } else {
+    wire_to_bigint(w).to_octets(length=nbytes)
+  }
 }
 
 ///|
@@ -614,6 +735,10 @@ pub fn DecimalFormat::encode_bytes(
 /// whole record — the one failure mode the project's own contract (`PLAN.md`
 /// §1.2: never skip, pad, or mask) rules out. It is also the only place where the
 /// two entry points disagreed, which `from_hex`'s comment claims cannot happen.
+///
+/// The bytes are assembled straight into a word pair rather than through a
+/// `BigInt` accumulator: `(acc << 8) + byte` sixteen times was sixteen `BigInt`
+/// shifts and adds, and a byte string of a fixed width needs neither.
 pub fn DecimalFormat::decode_bytes(
   self : DecimalFormat,
   bytes : Bytes,
@@ -623,11 +748,9 @@ pub fn DecimalFormat::decode_bytes(
   if got != needed {
     raise TruncatedInput(needed, got)
   }
-  let mut acc = BigInt::from_int(0)
-  for i in 0..<needed {
-    acc = (acc << 8) + BigInt::from_int(bytes[i].to_int())
-  }
-  self.decode_raw(acc)
+  // `from_octets` reads the whole run limb-wise (one allocation, `needed / 8`
+  // limbs), where the byte loop below would shift a `BigInt` once per byte.
+  self.decode_raw(BigInt::from_octets(bytes))
 }
 
 ///|
@@ -658,6 +781,11 @@ pub fn DecimalFormat::to_hex(self : DecimalFormat, raw : BigInt) -> String {
   } else {
     raw
   }
+  // Left as the `BigInt` spelling: measured in-process against the word-pair
+  // renderer, this is 45.1 ms per 100k patterns and the pair version 77.8 ms — the
+  // pair wins on field *reads*, where it replaces eleven allocations, and loses on
+  // formatting, where `BigInt::to_string(radix=16)` is already one pass over the
+  // limbs while `wire_from_bigint` plus a per-nibble `wire_slice` is two.
   let text = clamped.to_string(radix=16).to_lower()
   if text.length() >= width {
     text.to_upper()
@@ -703,21 +831,5 @@ pub fn DecimalFormat::from_hex(
   if text.length() != width {
     raise TruncatedInput(width, text.length())
   }
-  let upper = text.to_upper()
-  let mut acc = BigInt::from_int(0)
-  for i in 0..<upper.length() {
-    let c = match upper.get_char(i) {
-      Some(c) => c
-      None => raise UnparsableInput(text, "non-hex character")
-    }
-    let d = if c >= '0' && c <= '9' {
-      c.to_int() - '0'.to_int()
-    } else if c >= 'A' && c <= 'F' {
-      c.to_int() - 'A'.to_int() + 10
-    } else {
-      raise UnparsableInput(text, "non-hex character")
-    }
-    acc = (acc << 4) + BigInt::from_int(d)
-  }
-  acc
+  wire_to_bigint(wire_from_hex(text, width))
 }

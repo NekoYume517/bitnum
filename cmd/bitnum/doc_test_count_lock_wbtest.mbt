@@ -23,6 +23,18 @@
 /// The test-block count of the tracked source tree, from the package's own view of
 /// its files. `@fs` is available here (this is the `cmd` package), and the two source
 /// directories are the only ones that can hold tests in this repository.
+///
+/// **A benchmark block is a `test` block and is not a test.** `moon bench` runs
+/// `test "…" (it : @bench.T) {` blocks; `moon test` does not, so they are absent from
+/// the `Total tests:` line the documents quote. The derivation above ("one `test "`
+/// block per test in the total") therefore has to name the exception, or adding a
+/// benchmark silently moves the number the documents are supposed to match —
+/// measured: with eleven benchmark blocks in `src/`, `moon test` printed
+/// `Total tests: 249` while this counter answered 260.
+///
+/// The marker is the parameter list, not the name: `(it : @bench.T)` is what makes
+/// the block a benchmark, and giving it a name that contained "bench" would change
+/// nothing. `moonbitlang/x/crypto` spells its benchmarks the same way.
 fn test_block_count() -> Int32 raise {
   let mut total = 0
   for dir in ["src", "cmd/bitnum"] {
@@ -32,6 +44,10 @@ fn test_block_count() -> Int32 raise {
         for line in text.split("\n") {
           // `test "…" {` at column 0; `wbtest`/`inspect` lines never start with it.
           if line.has_prefix("test \"") {
+            if line.contains("@bench.T") {
+              // A benchmark: run by `moon bench`, invisible to `moon test`.
+              continue
+            }
             total = total + 1
           }
         }

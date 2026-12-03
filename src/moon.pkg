@@ -1,5 +1,8 @@
 import {
   "moonbitlang/x/fs",
+  "moonbitlang/core/bench",
+  "moonbitlang/core/bigint",
+  "moonbitlang/core/string" @strconv,
 } for "test"
 
 pkgtype(kind: "library")
